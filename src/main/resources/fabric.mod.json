@@ -13,7 +13,7 @@
 	},
 	"license": "CC0-1.0",
 	"icon": "assets/fasttotem/icon.png",
-	"environment": "*",
+	"environment": "client",
 	"entrypoints": {
 		"main": [
 			"com.example.FastTotem"
@@ -22,6 +22,12 @@
 			"com.example.client.FastTotemClient"
 		]
 	},
+	"mixins": [
+		{
+			"config": "fasttotem.client.mixins.json",
+			"environment": "client"
+		}
+	],
 	"depends": {
 		"fabricloader": ">=0.19.3",
 		"minecraft": "=26.2",

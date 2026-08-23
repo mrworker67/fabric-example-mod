@@ -1,8 +1,8 @@
 # Fast Totem
 
-Right-click while holding a totem of undying in your main hand (with an empty offhand) to instantly equip it to your offhand - no need to press the swap-hands key (F). If your main hand is empty, right-clicking in the air pulls a totem straight out of your inventory.
+Right-click while holding a totem of undying (with an empty offhand) to instantly equip it to your offhand - no need to press the swap-hands key (F). If the totem is anywhere else in your inventory, right-clicking pulls it straight into your offhand, even while holding crystals, swords or anchors.
 
-Works in singleplayer and on dedicated servers, even for vanilla clients, since the logic runs server-side. Requires Minecraft 26.2 with Fabric Loader and Fabric API.
+This is a **client-side mod**: it only sends vanilla packets (the same ones used for pressing F and normal inventory clicks), so it works on vanilla and paper servers alike and the equipped totem is always a real, synced item.
 
 ## Setup
 
