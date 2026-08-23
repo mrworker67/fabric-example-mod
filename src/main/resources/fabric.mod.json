@@ -1,9 +1,9 @@
 {
 	"schemaVersion": 1,
-	"id": "modid",
+	"id": "fasttotem",
 	"version": "${version}",
-	"name": "Example Mod",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"name": "Fast Totem",
+	"description": "Equip a totem of undying to your offhand with a simple right click, no need to press the swap-hands key.",
 	"authors": [
 		"Me!"
 	],
@@ -12,26 +12,19 @@
 		"sources": "https://github.com/FabricMC/fabric-example-mod"
 	},
 	"license": "CC0-1.0",
-	"icon": "assets/modid/icon.png",
+	"icon": "assets/fasttotem/icon.png",
 	"environment": "*",
 	"entrypoints": {
 		"main": [
-			"com.example.ExampleMod"
+			"com.example.FastTotem"
 		],
 		"client": [
-			"com.example.client.ExampleModClient"
+			"com.example.client.FastTotemClient"
 		]
 	},
-	"mixins": [
-		"modid.mixins.json",
-		{
-			"config": "modid.client.mixins.json",
-			"environment": "client"
-		}
-	],
 	"depends": {
 		"fabricloader": ">=0.19.3",
-		"minecraft": "~26.2",
+		"minecraft": "=26.2",
 		"java": ">=25",
 		"fabric-api": "*"
 	}
