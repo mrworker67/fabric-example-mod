@@ -4,18 +4,22 @@ import com.donutsmp.client.DonutsmpClient;
 import com.donutsmp.client.config.ModConfig;
 import com.donutsmp.client.freecam.FreecamController;
 import com.donutsmp.client.gui.DonutsmpGui;
-import com.donutsmp.client.module.Module;
 
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 
 /**
- * Key handling for Donutsmp binds.
+ * Key handling for the Donutsmp GUI key.
  *
  * <p>{@link #handleKey} is invoked from the {@code KeyboardHandler} mixin for
  * every raw key event while the game is running. Only press events (GLFW
- * action 1) are considered, and binds never fire while a screen is open -
+ * action 1) are considered, and the key never fires while a screen is open -
  * screens (chat, inventory, our own GUI...) own the keyboard then.</p>
+ *
+ * <p>Modules are <b>not</b> toggled by their keybinds: the binds shown next to
+ * a module in the click GUI are display-only. Modules are activated and
+ * deactivated from inside the GUI itself, which is opened with the click GUI
+ * key (default: Right Shift).</p>
  */
 public final class InputEngine {
 	private InputEngine() {
@@ -41,12 +45,6 @@ public final class InputEngine {
 		ModConfig config = DonutsmpClient.getConfig();
 		if (config == null) {
 			return;
-		}
-		for (Module module : DonutsmpClient.MODULES.getModules()) {
-			if (module.getKeyCode() == keyCode) {
-				module.toggle();
-				return;
-			}
 		}
 		if (keyCode == config.clickGuiKey) {
 			mc.setScreen(new DonutsmpGui());

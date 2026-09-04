@@ -21,9 +21,9 @@ import net.fabricmc.loader.api.FabricLoader;
 public class ModConfig {
 	/** Key that opens/closes the click GUI. Default: Right Shift. */
 	public int clickGuiKey = InputConstants.KEY_RSHIFT;
-	/** Key that toggles the Freecam module. Default: F6. */
+	/** Key shown next to Freecam in the GUI (display-only - modules are toggled from the GUI). Default: F6. */
 	public int freecamKey = InputConstants.KEY_F6;
-	/** Key that toggles the Fly module. Default: F7. */
+	/** Key shown next to Fly in the GUI (display-only - modules are toggled from the GUI). Default: F7. */
 	public int flyKey = InputConstants.KEY_F7;
 
 	/** Freecam horizontal flight speed (clamped 1-5). */

@@ -5,7 +5,8 @@ import com.donutsmp.client.config.ModConfig;
 import com.donutsmp.client.freecam.FreecamController;
 import com.donutsmp.client.gui.GuiTheme;
 import com.donutsmp.client.input.InputEngine;
-import com.donutsmp.client.input.Keys;	import com.donutsmp.client.module.FlyModule;
+import com.donutsmp.client.input.Keys;
+import com.donutsmp.client.module.FlyModule;
 import com.donutsmp.client.module.FreecamModule;
 import com.donutsmp.client.module.Module;
 import com.donutsmp.client.module.ModuleManager;
@@ -55,9 +56,8 @@ public class DonutsmpClient implements ClientModInitializer {
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(Donutsmp.MOD_ID, "module_indicator"),
 			DonutsmpClient::renderOverlay);
 
-		Donutsmp.LOGGER.info("Donutsmp Client ready - Freecam: {}, Fly: {}, Click GUI: {}",
-			Keys.displayName(freecam.getKeyCode()), Keys.displayName(fly.getKeyCode()),
-			Keys.displayName(config.clickGuiKey));
+		Donutsmp.LOGGER.info("Donutsmp Client ready - modules: {}, {} (activated from the click GUI), click GUI key: {}",
+			freecam.getName(), fly.getName(), Keys.displayName(config.clickGuiKey));
 	}
 
 	public static ModConfig getConfig() {
@@ -98,7 +98,7 @@ public class DonutsmpClient implements ClientModInitializer {
 			if (!module.isEnabled()) {
 				continue;
 			}
-			String text = module.getName() + " [" + Keys.displayName(module.getKeyCode()) + "]";
+			String text = module.getName();
 			graphics.fill(x - 2, y - 2, x + mc.font.width(text) + 4, y + 10, 0xB0101018);
 			graphics.drawString(mc.font, text, x, y, GuiTheme.ACCENT_1, false);
 			y -= 11;

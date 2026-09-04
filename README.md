@@ -6,12 +6,17 @@ A small, donut-flavoured, **client-side only** mod for Minecraft **1.21.11**
 
 ## Modules
 
-| Module   | Category | Default bind | What it does |
-|----------|----------|--------------|--------------|
-| Freecam  | Render   | F6           | Freezes your (invisible) body and detaches the camera so you can look/fly around freely. Speeds 1-5. |
-| Fly      | World    | F7           | Actually moves your real character through the world: chunks load, everything renders normally. Speed 1-10. |
+| Module  | Category | What it does |
+|---------|----------|--------------|
+| Freecam | Render   | Freezes your (invisible) body and detaches the camera so you can look/fly around freely. Speeds 1-5. |
+| Fly     | World    | Actually moves your real character through the world: chunks load, everything renders normally. Speed 1-10. |
 
 Freecam and Fly both control your body, so they are mutually exclusive.
+
+Modules are **activated from the click GUI only** - the key names shown next
+to a module are display-only and never toggle anything in-game. Press the
+Click GUI key (Right Shift by default) and click a module (or its Enabled
+switch) to turn it on or off.
 
 ### Fly / anticheat note
 Fly works by replacing the vanilla keyboard input with a silent one and
@@ -25,12 +30,12 @@ anticheat" is not something any client mod can honestly promise.
 
 ## Click GUI
 
-Open with **Right Shift** (rebindable). Clicking a module toggles it and
-shows its settings; right-click selects without toggling. The **Donutsmp**
-page holds the client settings:
+Open with **Right Shift** (rebindable) and close with the same key or ESC.
+Clicking a module toggles it and shows its settings; right-click selects
+without toggling. The **Donutsmp** page holds the client settings:
 
 - **Pink theme** switch (pink by default; glaze-orange alternative)
-- Click GUI open key
+- Click GUI open key (the only real keybind)
 
 Settings are saved to `config/donutsmp.json`. Nothing is ever sent to the
 server beyond the normal client-side keybinds/settings living in your config.
@@ -39,9 +44,8 @@ server beyond the normal client-side keybinds/settings living in your config.
 
 | Action         | Default |
 |----------------|---------|
-| Open Click GUI | R Shift |
-| Freecam        | F6      |
-| Fly            | F7      |
+| Open/close Click GUI | R Shift |
+| Toggle a module | Click it in the Click GUI |
 | Freecam move   | WASD + Space/Shift |
 | Fly move       | WASD + Space/Shift |
 

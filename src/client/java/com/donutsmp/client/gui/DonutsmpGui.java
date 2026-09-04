@@ -36,10 +36,10 @@ public class DonutsmpGui extends Screen {
 	private static final int R_SLIDER_1 = 2;
 	private static final int R_SLIDER_2 = 3;
 
-	// What is waiting for a new key press.
+	// What is waiting for a new key press (only the click GUI key can be bound -
+	// module keybinds are display-only).
 	private static final int BINDING_NONE = 0;
-	private static final int BINDING_MODULE = 1;
-	private static final int BINDING_GUI = 2;
+	private static final int BINDING_GUI = 1;
 
 	private static final int PANEL_DRAG_LEFT = 1;
 	private static final int PANEL_DRAG_RIGHT = 2;
@@ -61,7 +61,6 @@ public class DonutsmpGui extends Screen {
 	private int dragSlider = -1;
 
 	private int binding = BINDING_NONE;
-	private Module bindingModule;
 	private String notice = "";
 	private long noticeUntil;
 
@@ -126,8 +125,8 @@ public class DonutsmpGui extends Screen {
 		this.drawModulePanel(graphics, this.leftX, this.leftY + slide);
 		this.drawPagePanel(graphics, this.rightX, this.rightY + slide, now);
 
-		String hint = "drag the panels  •  " + Keys.displayName(DonutsmpClient.getConfig().clickGuiKey)
-			+ " toggles this GUI  •  ESC closes";
+		String hint = "drag the panels  •  click a module to toggle it  •  "
+			+ Keys.displayName(DonutsmpClient.getConfig().clickGuiKey) + "/ESC closes";
 		graphics.drawString(this.font, hint, this.width / 2 - this.font.width(hint) / 2, this.height - 14,
 			GuiTheme.TEXT_FAINT, false);
 	}
@@ -265,7 +264,7 @@ public class DonutsmpGui extends Screen {
 				}
 				case R_KEY -> {
 					graphics.drawString(this.font, row.label, row.x, row.y + 5, GuiTheme.TEXT, false);
-					boolean active = this.binding == BINDING_MODULE || this.binding == BINDING_GUI;
+					boolean active = this.binding == BINDING_GUI;
 					String label = active ? "press a key..." : row.keyLabel;
 					this.drawKeyButton(graphics, row.x + row.w - 96, row.y + 1, 94, 15, active, label, flash);
 				}
@@ -510,17 +509,11 @@ public class DonutsmpGui extends Screen {
 				this.showNotice("The Click GUI key can't be unbound.");
 			} else {
 				this.binding = BINDING_GUI;
-				this.bindingModule = null;
 			}
 			return;
 		}
-		if (button == 1) {
-			this.selectedModule.setKeyCode(-1);
-			DonutsmpClient.getConfig().save();
-		} else {
-			this.binding = BINDING_MODULE;
-			this.bindingModule = this.selectedModule;
-		}
+		// Module keybinds are display-only: modules are toggled from the GUI itself.
+		this.showNotice("Keybind is display-only - click the module row or the Enabled switch to toggle it.");
 	}
 
 	@Override
@@ -565,19 +558,11 @@ public class DonutsmpGui extends Screen {
 		if (this.binding != BINDING_NONE) {
 			if (keyEvent.isEscape()) {
 				this.binding = BINDING_NONE;
-				this.bindingModule = null;
 				return true;
 			}
-			int code = keyEvent.key();
-			if (this.binding == BINDING_MODULE && this.bindingModule != null) {
-				this.bindingModule.setKeyCode(code);
-				this.showNotice(this.bindingModule.getName() + " key set to " + Keys.displayName(code));
-			} else {
-				DonutsmpClient.getConfig().clickGuiKey = code;
-				this.showNotice("Click GUI key set to " + Keys.displayName(code));
-			}
+			DonutsmpClient.getConfig().clickGuiKey = keyEvent.key();
+			this.showNotice("Click GUI key set to " + Keys.displayName(keyEvent.key()));
 			this.binding = BINDING_NONE;
-			this.bindingModule = null;
 			DonutsmpClient.getConfig().save();
 			return true;
 		}
