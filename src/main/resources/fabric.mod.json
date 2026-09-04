@@ -1,31 +1,29 @@
 {
 	"schemaVersion": 1,
-	"id": "modid",
+	"id": "donutsmp",
 	"version": "${version}",
-	"name": "Example Mod",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"name": "Donutsmp Client",
+	"description": "A small donut-flavoured client-side mod: custom click GUI with category pages, a pink theme, Freecam (Render) and Fly (World) modules with configurable keybinds and speed.",
 	"authors": [
-		"Me!"
+		"Donutsmp"
 	],
 	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
+		"sources": "https://github.com/"
 	},
 	"license": "CC0-1.0",
-	"icon": "assets/modid/icon.png",
-	"environment": "*",
+	"icon": "assets/donutsmp/icon.png",
+	"environment": "client",
 	"entrypoints": {
 		"main": [
-			"com.example.ExampleMod"
+			"com.donutsmp.Donutsmp"
 		],
 		"client": [
-			"com.example.client.ExampleModClient"
+			"com.donutsmp.client.DonutsmpClient"
 		]
 	},
 	"mixins": [
-		"modid.mixins.json",
 		{
-			"config": "modid.client.mixins.json",
+			"config": "donutsmp.client.mixins.json",
 			"environment": "client"
 		}
 	],

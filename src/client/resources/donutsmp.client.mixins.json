@@ -1,9 +1,12 @@
 {
 	"required": true,
-	"package": "com.example.client.mixin",
+	"package": "com.donutsmp.client.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
-		"ExampleClientMixin"
+		"CameraMixin",
+		"ItemInHandRendererMixin",
+		"KeyboardHandlerMixin",
+		"LocalPlayerMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
