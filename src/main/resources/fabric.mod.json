@@ -1,37 +1,32 @@
 {
 	"schemaVersion": 1,
-	"id": "modid",
+	"id": "kapi",
 	"version": "${version}",
-	"name": "Example Mod",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"name": "Kapi Client",
+	"description": "A clean, black-themed client for Minecraft Java Edition on Fabric 1.21.11.",
 	"authors": [
-		"Me!"
+		"Kapi"
 	],
-	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
-	},
 	"license": "CC0-1.0",
-	"icon": "assets/modid/icon.png",
-	"environment": "*",
+	"icon": "assets/kapi/icon.png",
+	"environment": "client",
 	"entrypoints": {
 		"main": [
-			"com.example.ExampleMod"
+			"com.kapi.Kapi"
 		],
 		"client": [
-			"com.example.client.ExampleModClient"
+			"com.kapi.client.KapiClient"
 		]
 	},
 	"mixins": [
-		"modid.mixins.json",
 		{
-			"config": "modid.client.mixins.json",
+			"config": "kapi.client.mixins.json",
 			"environment": "client"
 		}
 	],
 	"depends": {
 		"fabricloader": ">=0.20.1",
-		"minecraft": "~1.21.11",
+		"minecraft": "1.21.11",
 		"java": ">=21",
 		"fabric-api": "*"
 	}

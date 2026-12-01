@@ -1,9 +1,63 @@
-# Example Mod
+# Kapi Client
 
-## Setup
+A clean, black-themed client for **Minecraft Java Edition 1.21.11** on **Fabric**.
 
-For setup instructions, please see the [Fabric Documentation page](https://docs.fabricmc.net/develop/getting-started/creating-a-project#setting-up) related to the IDE that you are using.
+## Requirements
+
+- Minecraft Java Edition **1.21.11** (the mod refuses to load on other versions)
+- Fabric Loader 0.20.1+
+- Fabric API for 1.21.11
+- Java 21+
+
+## Modules
+
+All modules live in the **Visuals** category and start disabled. Click a module row to open its settings, or click the toggle on the right of the row to enable it.
+
+| Module | What it does | Settings |
+| --- | --- | --- |
+| Custom Sky | Recolours the sky in dimensions that have one | Sky colour |
+| Custom Glint | Recolours the enchantment glint | Glint colour |
+| Item Physics | Lays dropped items flat on the ground | Flat tilt, Spin |
+| Fullbright | Pushes the light map to full brightness | - |
+| Block Outline | Recolours and resizes the block outline | Outline colour, Outline width |
+| Zoom | Hold the zoom key for a closer look | Zoom amount |
+| Viewmodel | Moves and scales the first-person hands | Horizontal offset, Vertical offset, Depth offset, Scale |
+
+Every colour setting opens a full saturation/brightness picker with a hue bar, a live hex readout and twelve quick presets.
+
+## Controls
+
+- **Right Shift** - open or close the interface
+- **C** - hold to zoom (with the Zoom module enabled)
+- **Esc** - close the interface, go back from settings, or close the colour picker
+- **Scroll wheel** - scroll a long module or settings list
+
+Keys can be changed in **Options > Controls > Key Binds > Kapi Client**.
+
+## Config
+
+Modules and their settings are saved to `config/kapi.json` and loaded when the game starts.
+
+## Versioning
+
+Every time the files that go into the mod jar change, the patch version is bumped automatically:
+
+```
+1.0.0 -> 1.0.1 -> 1.0.2 -> ...
+```
+
+- `version.json` stores the current version and a fingerprint of the sources.
+- `gradle.properties` is kept in sync by the build.
+- The interface reads the live version from the mod metadata, so the jar name and the in-game version always match.
+
+## Building
+
+```bash
+./gradlew build
+```
+
+The mod jar is written to `build/libs/`.
 
 ## License
 
-This template is available under the CC0 license. Feel free to learn from it and incorporate it in your own projects.
+CC0-1.0

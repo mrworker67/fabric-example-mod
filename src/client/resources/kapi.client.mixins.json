@@ -1,0 +1,17 @@
+{
+	"required": true,
+	"package": "com.kapi.client.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"GameRendererMixin",
+		"ItemEntityRendererMixin",
+		"ItemInHandRendererMixin",
+		"LevelRendererMixin",
+		"LightTextureMixin",
+		"RenderTypeMixin",
+		"SkyRendererMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

@@ -4,23 +4,71 @@ plugins {
 }
 
 repositories {
-	// Add repositories to retrieve artifacts from in here.
-	// You should only use this when depending on other mods because
-	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
-	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
-	// for more information about repositories.
+	// Loom automatically adds the repositories needed for Minecraft and its libraries.
 }
 
 loom {
 	splitEnvironmentSourceSets()
 
 	mods {
-		"modid" {
+		"kapi" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
 		}
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Kapi Client versioning
+//
+// version.json holds the current version and a fingerprint of everything that
+// goes into the mod jar. Whenever that fingerprint changes, the patch version
+// is bumped automatically (1.0.0 -> 1.0.1 -> 1.0.2 ...).
+// ---------------------------------------------------------------------------
+def kapiVersionStateFile = layout.projectDirectory.file('version.json').asFile
+def kapiRootPath = rootDir.absolutePath.replace(File.separator, '/')
+
+def kapiFingerprint = {
+	def digest = java.security.MessageDigest.getInstance('SHA-256')
+	def files = fileTree('src').files + files('build.gradle', 'settings.gradle').files
+	files.findAll { it.isFile() }.sort { it.absolutePath }.each { file ->
+		def path = file.absolutePath.replace(File.separator, '/')
+		if (path.startsWith(kapiRootPath + '/')) {
+			path = path.substring(kapiRootPath.length() + 1)
+		}
+		digest.update(path.getBytes('UTF-8'))
+		digest.update((byte) 0)
+		digest.update(file.bytes)
+		digest.update((byte) 0)
+	}
+	digest.digest().encodeHex().toString()
+}()
+
+def kapiState = new groovy.json.JsonSlurper().parse(kapiVersionStateFile)
+def kapiVersionValue = kapiState.version.toString()
+def kapiStoredFingerprint = kapiState.hash == null ? '' : kapiState.hash.toString()
+
+if (kapiStoredFingerprint.isEmpty() || kapiStoredFingerprint != kapiFingerprint) {
+	if (!kapiStoredFingerprint.isEmpty()) {
+		def parts = kapiVersionValue.tokenize('.')
+		while (parts.size() < 3) {
+			parts << '0'
+		}
+		parts[2] = ((parts[2] as int) + 1).toString()
+		kapiVersionValue = parts.join('.')
+		println "[Kapi Client] Changes detected - version bumped to ${kapiVersionValue}"
+	}
+
+	kapiState.version = kapiVersionValue
+	kapiState.hash = kapiFingerprint
+	kapiVersionStateFile.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(kapiState)) + '\n', 'UTF-8')
+
+	def kapiPropertiesFile = file('gradle.properties')
+	def kapiProperties = kapiPropertiesFile.getText('UTF-8')
+	kapiPropertiesFile.setText(kapiProperties.replaceAll(/(?m)^version=.*$/, "version=${kapiVersionValue}"), 'UTF-8')
+}
+
+version = kapiVersionValue
 
 dependencies {
 	// To change the versions see the gradle.properties file
@@ -33,11 +81,10 @@ dependencies {
 }
 
 processResources {
-	def version = project.version
-	inputs.property "version", version
+	inputs.property 'version', kapiVersionValue
 
-	filesMatching("fabric.mod.json") {
-		expand "version": version
+	filesMatching('fabric.mod.json') {
+		expand 'version': kapiVersionValue
 	}
 }
 
@@ -60,7 +107,7 @@ jar {
 	inputs.property "projectName", projectName
 
 	from("LICENSE") {
-		rename { "${it}_$projectName"}
+		rename { "${it}_$projectName" }
 	}
 }
 
