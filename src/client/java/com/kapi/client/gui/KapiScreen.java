@@ -1,38 +1,43 @@
 package com.kapi.client.gui;
 
 import com.kapi.Kapi;
-import com.kapi.client.KapiClient;
 import com.kapi.client.module.KapiModule;
 import com.kapi.client.module.ModuleManager;
 import com.kapi.client.module.Modules;
 import com.kapi.client.module.setting.BooleanSetting;
 import com.kapi.client.module.setting.ColorSetting;
+import com.kapi.client.module.setting.EnumSetting;
 import com.kapi.client.module.setting.NumberSetting;
 import com.kapi.client.module.setting.Setting;
 
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
 import net.minecraft.util.ARGB;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 public class KapiScreen extends Screen {
-	private static final int BASE_WIDTH = 600;
-	private static final int BASE_HEIGHT = 380;
-	private static final int SCREEN_MARGIN = 12;
-	private static final int CATEGORY_HEIGHT = 28;
-	private static final int CATEGORY_GAP = 6;
-	private static final int MODULE_HEIGHT = 28;
+	private static final int BASE_WIDTH = 430;
+	private static final int BASE_HEIGHT = 264;
+	private static final int SCREEN_MARGIN = 10;
+	private static final int CATEGORY_HEIGHT = 22;
+	private static final int CATEGORY_GAP = 4;
+	private static final int MODULE_HEIGHT = 22;
 	private static final int MODULE_GAP = 3;
-	private static final int SETTING_HEIGHT = 42;
-	private static final int SETTING_GAP = 5;
-	private static final int PRESET_SIZE = 18;
-	private static final int PRESET_GAP = 6;
+	private static final int SETTING_HEIGHT = 34;
+	private static final int SETTING_GAP = 4;
+	private static final int TOGGLE_WIDTH = 26;
+	private static final int TOGGLE_HEIGHT = 13;
+	private static final int PRESET_SIZE = 14;
+	private static final int PRESET_GAP = 5;
+	private static final float TITLE_SCALE = 1.1F;
 	private static final int[] PRESETS = {
 			0xFFFFFFFF, 0xFFBFC3CC, 0xFF5A5A63, 0xFF17171C,
 			0xFFFF5C5C, 0xFFFF9F43, 0xFFFFE066, 0xFF7BFF8A,
@@ -40,11 +45,19 @@ public class KapiScreen extends Screen {
 	};
 
 	private final KapiCategory[] categories = KapiCategory.values();
+	private final Map<String, Float> animations = new HashMap<>();
+	private final Map<String, Float> toggles = new HashMap<>();
+
 	private KapiCategory selected = KapiCategory.VISUALS;
 	private KapiModule openModule;
 	private ColorSetting editingColor;
+	private NumberSetting draggingNumber;
+	private PickerTarget pickerTarget = PickerTarget.NONE;
 	private float pickerHue;
 	private double scroll;
+	private double scrollTarget;
+	private long lastFrameNanos;
+	private float deltaSeconds = 0.016F;
 
 	private int panelX;
 	private int panelY;
@@ -57,24 +70,30 @@ public class KapiScreen extends Screen {
 	private int contentX;
 	private int contentWidth;
 
+	private enum PickerTarget {
+		NONE,
+		SATURATION_VALUE,
+		HUE
+	}
+
 	public KapiScreen() {
 		super(Component.literal(Kapi.NAME));
 	}
 
 	@Override
 	protected void init() {
-		this.panelWidth = Math.max(280, Math.min(BASE_WIDTH, this.width - SCREEN_MARGIN * 2));
-		this.panelHeight = Math.max(200, Math.min(BASE_HEIGHT, this.height - SCREEN_MARGIN * 2));
+		this.panelWidth = Math.max(310, Math.min(BASE_WIDTH, this.width - SCREEN_MARGIN * 2));
+		this.panelHeight = Math.max(216, Math.min(BASE_HEIGHT, this.height - SCREEN_MARGIN * 2));
 		this.panelX = (this.width - this.panelWidth) / 2;
 		this.panelY = (this.height - this.panelHeight) / 2;
 
-		this.sidebarX = this.panelX + 8;
-		this.sidebarY = this.panelY + 8;
-		this.sidebarWidth = Math.max(124, Math.min(152, this.panelWidth / 3));
-		this.sidebarHeight = this.panelHeight - 16;
+		this.sidebarX = this.panelX + 7;
+		this.sidebarY = this.panelY + 7;
+		this.sidebarWidth = Math.max(92, Math.min(104, this.panelWidth / 4));
+		this.sidebarHeight = this.panelHeight - 14;
 
-		this.contentX = this.sidebarX + this.sidebarWidth + 16;
-		this.contentWidth = Math.max(80, this.panelX + this.panelWidth - 16 - this.contentX);
+		this.contentX = this.sidebarX + this.sidebarWidth + 13;
+		this.contentWidth = Math.max(80, this.panelX + this.panelWidth - 13 - this.contentX);
 	}
 
 	@Override
@@ -84,10 +103,13 @@ public class KapiScreen extends Screen {
 
 	@Override
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-		graphics.fill(0, 0, this.width, this.height, KapiTheme.BACKDROP);
+		this.beginFrame();
 
-		KapiTheme.roundedRect(graphics, this.panelX, this.panelY, this.panelWidth, this.panelHeight, 10, KapiTheme.PANEL_BORDER);
-		KapiTheme.roundedRect(graphics, this.panelX + 1, this.panelY + 1, this.panelWidth - 2, this.panelHeight - 2, 9, KapiTheme.PANEL);
+		// A soft vertical wash keeps the pure black from feeling flat.
+		graphics.fillGradient(0, 0, this.width, this.height, 0xC6000000, 0xD4020204);
+
+		KapiTheme.roundedRect(graphics, this.panelX, this.panelY, this.panelWidth, this.panelHeight, 9, KapiTheme.PANEL_BORDER);
+		KapiTheme.roundedRect(graphics, this.panelX + 1, this.panelY + 1, this.panelWidth - 2, this.panelHeight - 2, 8, KapiTheme.PANEL);
 
 		this.renderSidebar(graphics, mouseX, mouseY);
 
@@ -100,74 +122,72 @@ public class KapiScreen extends Screen {
 		}
 	}
 
+	private void beginFrame() {
+		long now = System.nanoTime();
+		if (this.lastFrameNanos != 0L) {
+			this.deltaSeconds = Math.min(0.05F, (now - this.lastFrameNanos) / 1_000_000_000.0F);
+		}
+		this.lastFrameNanos = now;
+	}
+
 	private void renderSidebar(GuiGraphics graphics, int mouseX, int mouseY) {
-		KapiTheme.roundedRect(graphics, this.sidebarX, this.sidebarY, this.sidebarWidth, this.sidebarHeight, 8, KapiTheme.SIDEBAR_BORDER);
-		KapiTheme.roundedRect(graphics, this.sidebarX + 1, this.sidebarY + 1, this.sidebarWidth - 2, this.sidebarHeight - 2, 7, KapiTheme.SIDEBAR);
+		KapiTheme.roundedRect(graphics, this.sidebarX, this.sidebarY, this.sidebarWidth, this.sidebarHeight, 7, KapiTheme.SIDEBAR_BORDER);
+		KapiTheme.roundedRect(graphics, this.sidebarX + 1, this.sidebarY + 1, this.sidebarWidth - 2, this.sidebarHeight - 2, 6, KapiTheme.SIDEBAR);
 
-		int badgeX = this.sidebarX + 13;
-		int badgeY = this.sidebarY + 14;
-		KapiTheme.roundedRect(graphics, badgeX, badgeY, 20, 20, 5, KapiTheme.TEXT);
-		graphics.drawString(this.font, "K", badgeX + (20 - this.font.width("K")) / 2, badgeY + 6, 0xFF0A0A0C, false);
+		int logoX = this.sidebarX + 10;
+		int logoY = this.sidebarY + 11;
+		Component logo = Component.literal("Kc")
+				.withStyle(style -> style.withFont(new FontDescription.Resource(Kapi.id("kc"))));
+		KapiTheme.scaledComponentText(graphics, this.font, logo, logoX, logoY, 2.0F, KapiTheme.TEXT);
+		graphics.fill(logoX, logoY + 20, logoX + 21, logoY + 21, KapiTheme.TEXT_DIM);
 
-		KapiTheme.scaledTrackedText(graphics, this.font, "KAPI", this.sidebarX + 41, this.sidebarY + 15, 2.0F, KapiTheme.TEXT, 1);
-		KapiTheme.trackedText(graphics, this.font, "CLIENT", this.sidebarX + 41, this.sidebarY + 39, KapiTheme.TEXT_DIM, 2);
+		KapiTheme.scaledTrackedText(graphics, this.font, "KAPI", logoX + 34, logoY + 3, 1.25F, KapiTheme.TEXT, 1);
+		KapiTheme.trackedText(graphics, this.font, "CLIENT", logoX + 34, logoY + 17, KapiTheme.TEXT_DIM, 1);
 
-		graphics.fill(this.sidebarX + 13, this.sidebarY + 56, this.sidebarX + this.sidebarWidth - 13, this.sidebarY + 57, KapiTheme.DIVIDER);
-		KapiTheme.trackedText(graphics, this.font, "CATEGORIES", this.sidebarX + 13, this.sidebarY + 68, KapiTheme.TEXT_DIM, 1);
+		graphics.fill(this.sidebarX + 10, this.sidebarY + 44, this.sidebarX + this.sidebarWidth - 10, this.sidebarY + 45, KapiTheme.DIVIDER);
 
 		for (int i = 0; i < this.categories.length; i++) {
 			this.renderCategory(graphics, i, mouseX, mouseY);
 		}
 
-		int infoY = this.sidebarY + this.sidebarHeight - 28;
-		KapiTheme.trackedText(graphics, this.font, "VERSION " + Kapi.version(), this.sidebarX + 13, infoY, KapiTheme.TEXT_DIM, 1);
-		KapiTheme.trackedText(graphics, this.font, "FABRIC 1.21.11", this.sidebarX + 13, infoY + 12, KapiTheme.TEXT_DIM, 1);
+		int infoY = this.sidebarY + this.sidebarHeight - 17;
+		KapiTheme.trackedText(graphics, this.font, "V" + Kapi.version(), this.sidebarX + 10, infoY, KapiTheme.TEXT_DIM, 1);
 	}
 
 	private void renderCategory(GuiGraphics graphics, int index, int mouseX, int mouseY) {
 		KapiCategory category = this.categories[index];
-		int x = this.sidebarX + 9;
+		int x = this.sidebarX + 7;
 		int y = this.categoryY(index);
-		int width = this.sidebarWidth - 18;
+		int width = this.sidebarWidth - 14;
 		boolean hovered = this.isOver(mouseX, mouseY, x, y, width, CATEGORY_HEIGHT);
 		boolean active = category == this.selected;
+		float hover = this.animation("category:" + index, hovered, 15.0F);
 
 		if (active) {
-			KapiTheme.roundedRect(graphics, x, y, width, CATEGORY_HEIGHT, 6, KapiTheme.SELECTED);
-			graphics.fill(x + 8, y + 8, x + 10, y + CATEGORY_HEIGHT - 8, KapiTheme.ACCENT);
-		} else if (hovered) {
-			KapiTheme.roundedRect(graphics, x, y, width, CATEGORY_HEIGHT, 6, KapiTheme.HOVER);
+			KapiTheme.roundedRect(graphics, x, y, width, CATEGORY_HEIGHT, 5, KapiTheme.SELECTED);
+			graphics.fill(x + 6, y + 7, x + 8, y + CATEGORY_HEIGHT - 7, KapiTheme.TEXT);
+		} else if (hover > 0.01F) {
+			KapiTheme.roundedRect(graphics, x, y, width, CATEGORY_HEIGHT, 5, KapiTheme.blend(KapiTheme.SIDEBAR, KapiTheme.HOVER, hover));
 		}
 
-		int textColor = active || hovered ? KapiTheme.TEXT : KapiTheme.TEXT_MUTED;
-		graphics.drawString(this.font, category.displayName(), x + 16, y + 10, textColor, false);
-
-		String count = String.valueOf(Modules.ALL.size());
-		graphics.drawString(this.font, count, x + width - 11 - this.font.width(count), y + 10, KapiTheme.TEXT_DIM, false);
+		int textColor = active ? KapiTheme.TEXT : KapiTheme.blend(KapiTheme.TEXT_MUTED, KapiTheme.TEXT, hover);
+		graphics.drawString(this.font, category.displayName(), x + 13, y + 7, textColor, false);
 	}
 
 	private void renderModuleList(GuiGraphics graphics, int mouseX, int mouseY) {
 		String title = this.selected.displayName().toUpperCase(Locale.ROOT);
-		KapiTheme.scaledTrackedText(graphics, this.font, title, this.contentX, this.panelY + 22, 1.5F, KapiTheme.TEXT, 2);
+		KapiTheme.scaledTrackedText(graphics, this.font, title, this.contentX, this.panelY + 14, TITLE_SCALE, KapiTheme.TEXT, 2);
 
 		String version = "v" + Kapi.version();
 		int versionWidth = KapiTheme.trackedWidth(this.font, version, 1);
-		int titleWidth = Math.round(KapiTheme.trackedWidth(this.font, title, 2) * 1.5F);
-		if (titleWidth + versionWidth + 24 <= this.contentWidth) {
-			KapiTheme.trackedText(graphics, this.font, version,
-					this.contentX + this.contentWidth - versionWidth, this.panelY + 27, KapiTheme.TEXT_DIM, 1);
-			graphics.fill(this.contentX + this.contentWidth - versionWidth - 9, this.panelY + 30,
-					this.contentX + this.contentWidth - versionWidth - 7, this.panelY + 32, KapiTheme.TEXT_DIM);
-		}
+		KapiTheme.trackedText(graphics, this.font, version,
+				this.contentX + this.contentWidth - versionWidth, this.panelY + 16, KapiTheme.TEXT_DIM, 1);
 
-		graphics.fill(this.contentX, this.panelY + 46, this.contentX + this.contentWidth, this.panelY + 47, KapiTheme.DIVIDER);
-		if (this.font.width(this.selected.description()) <= this.contentWidth) {
-			graphics.drawString(this.font, this.selected.description(), this.contentX, this.panelY + 58, KapiTheme.TEXT_MUTED, false);
-		}
+		graphics.fill(this.contentX, this.panelY + 31, this.contentX + this.contentWidth, this.panelY + 32, KapiTheme.DIVIDER);
 
 		int top = this.listTop();
 		int bottom = this.listBottom();
-		this.scroll = Math.max(0.0, Math.min(this.scroll, this.maxListScroll()));
+		this.easeScroll(this.maxListScroll());
 
 		graphics.enableScissor(this.contentX, top, this.contentX + this.contentWidth, bottom);
 		for (int i = 0; i < Modules.ALL.size(); i++) {
@@ -175,59 +195,51 @@ public class KapiScreen extends Screen {
 			if (y + MODULE_HEIGHT < top || y > bottom) {
 				continue;
 			}
-			this.renderModuleRow(graphics, Modules.ALL.get(i), y, mouseX, mouseY);
+			this.renderModuleRow(graphics, Modules.ALL.get(i), i, y, mouseX, mouseY);
 		}
 		graphics.disableScissor();
 
-		graphics.fill(this.contentX, bottom + 5, this.contentX + this.contentWidth, bottom + 6, KapiTheme.DIVIDER);
-		KapiTheme.trackedText(graphics, this.font, "CLICK TO CONFIGURE", this.contentX, bottom + 11, KapiTheme.TEXT_DIM, 1);
-		String close = "ESC  CLOSE";
-		int closeWidth = KapiTheme.trackedWidth(this.font, close, 1);
-		if (this.contentWidth > 220) {
-			KapiTheme.trackedText(graphics, this.font, close, this.contentX + this.contentWidth - closeWidth, bottom + 11, KapiTheme.TEXT_DIM, 1);
-		}
+		this.renderScrollbar(graphics, top, bottom, this.listContentHeight());
 	}
 
-	private void renderModuleRow(GuiGraphics graphics, KapiModule module, int y, int mouseX, int mouseY) {
+	private void renderModuleRow(GuiGraphics graphics, KapiModule module, int index, int y, int mouseX, int mouseY) {
 		boolean hovered = this.isOver(mouseX, mouseY, this.contentX, y, this.contentWidth, MODULE_HEIGHT)
 				&& mouseY >= this.listTop() && mouseY < this.listBottom();
+		float hover = this.animation("module:" + index, hovered, 16.0F);
+		float toggle = this.animateToggle(module);
 
-		KapiTheme.roundedRect(graphics, this.contentX, y, this.contentWidth, MODULE_HEIGHT, 6, hovered ? KapiTheme.HOVER : KapiTheme.CARD);
-		graphics.fill(this.contentX + 8, y + 6, this.contentX + 10, y + MODULE_HEIGHT - 6, hovered ? KapiTheme.ACCENT : KapiTheme.DIVIDER);
+		KapiTheme.roundedRect(graphics, this.contentX, y, this.contentWidth, MODULE_HEIGHT, 5,
+				KapiTheme.blend(KapiTheme.CARD, KapiTheme.HOVER, hover));
+		graphics.fill(this.contentX + 7, y + 6, this.contentX + 9, y + MODULE_HEIGHT - 6,
+				KapiTheme.blend(KapiTheme.DIVIDER, KapiTheme.TEXT, Math.max(hover, toggle * 0.7F)));
 
-		graphics.drawString(this.font, module.name(), this.contentX + 16, y + 5, KapiTheme.TEXT, false);
-		graphics.drawString(this.font, this.trim(module.description(), this.contentWidth - 76),
-				this.contentX + 16, y + 15, KapiTheme.TEXT_DIM, false);
+		graphics.drawString(this.font, module.name(), this.contentX + 15, y + 7,
+				KapiTheme.blend(KapiTheme.TEXT_MUTED, KapiTheme.TEXT, Math.max(hover, toggle)), false);
 
-		this.drawToggle(graphics, this.contentX + this.contentWidth - 40, y + 7, 28, 14, module.isEnabled());
+		this.drawToggle(graphics, this.contentX + this.contentWidth - TOGGLE_WIDTH - 12, y + (MODULE_HEIGHT - TOGGLE_HEIGHT) / 2, toggle);
 	}
 
 	private void renderSettings(GuiGraphics graphics, int mouseX, int mouseY) {
-		boolean backHovered = this.isOver(mouseX, mouseY, this.contentX, this.panelY + 14, 64, 18);
-		KapiTheme.trackedText(graphics, this.font, "< BACK", this.contentX, this.panelY + 19, backHovered ? KapiTheme.TEXT : KapiTheme.TEXT_MUTED, 1);
+		boolean backHovered = this.isOver(mouseX, mouseY, this.contentX, this.panelY + 10, 54, 16);
+		KapiTheme.trackedText(graphics, this.font, "< BACK", this.contentX, this.panelY + 14,
+				backHovered ? KapiTheme.TEXT : KapiTheme.TEXT_MUTED, 1);
 
 		String title = this.openModule.name().toUpperCase(Locale.ROOT);
-		KapiTheme.scaledTrackedText(graphics, this.font, title, this.contentX, this.panelY + 34, 1.5F, KapiTheme.TEXT, 2);
+		KapiTheme.scaledTrackedText(graphics, this.font, title, this.contentX, this.panelY + 26, TITLE_SCALE, KapiTheme.TEXT, 2);
 
-		graphics.fill(this.contentX, this.panelY + 56, this.contentX + this.contentWidth, this.panelY + 57, KapiTheme.DIVIDER);
-		if (this.font.width(this.openModule.description()) <= this.contentWidth) {
-			graphics.drawString(this.font, this.openModule.description(), this.contentX, this.panelY + 64, KapiTheme.TEXT_MUTED, false);
-		}
+		graphics.fill(this.contentX, this.panelY + 42, this.contentX + this.contentWidth, this.panelY + 43, KapiTheme.DIVIDER);
 
 		List<Setting<?>> settings = this.openModule.settings();
 		int top = this.settingsTop();
 		int bottom = this.settingsBottom();
-		this.scroll = Math.max(0.0, Math.min(this.scroll, this.maxSettingsScroll()));
+		this.easeScroll(this.maxSettingsScroll());
 
 		if (settings.isEmpty()) {
 			int cardY = top + 8;
-			KapiTheme.roundedRect(graphics, this.contentX, cardY, this.contentWidth, 58, 8, KapiTheme.CARD);
+			KapiTheme.roundedRect(graphics, this.contentX, cardY, this.contentWidth, 52, 7, KapiTheme.CARD);
 			int centerX = this.contentX + this.contentWidth / 2;
-			KapiTheme.trackedCentered(graphics, this.font, "NO SETTINGS", centerX, cardY + 20, KapiTheme.TEXT, 2);
-			String message = "This module is a simple toggle.";
-			if (this.font.width(message) <= this.contentWidth - 16) {
-				graphics.drawCenteredString(this.font, message, centerX, cardY + 36, KapiTheme.TEXT_DIM);
-			}
+			KapiTheme.trackedCentered(graphics, this.font, "NO SETTINGS", centerX, cardY + 16, KapiTheme.TEXT, 2);
+			graphics.drawCenteredString(this.font, "This module is a simple toggle.", centerX, cardY + 32, KapiTheme.TEXT_DIM);
 		} else {
 			graphics.enableScissor(this.contentX, top, this.contentX + this.contentWidth, bottom);
 			for (int i = 0; i < settings.size(); i++) {
@@ -235,67 +247,76 @@ public class KapiScreen extends Screen {
 				if (y + SETTING_HEIGHT < top || y > bottom) {
 					continue;
 				}
-				this.renderSettingRow(graphics, settings.get(i), y, mouseX, mouseY);
+				this.renderSettingRow(graphics, settings.get(i), i, y, mouseX, mouseY);
 			}
 			graphics.disableScissor();
 		}
 
-		graphics.fill(this.contentX, bottom + 5, this.contentX + this.contentWidth, bottom + 6, KapiTheme.DIVIDER);
-		KapiTheme.trackedText(graphics, this.font, "ESC  BACK", this.contentX, bottom + 11, KapiTheme.TEXT_DIM, 1);
-		String close = this.guiKeyName() + "  CLOSE";
-		int closeWidth = KapiTheme.trackedWidth(this.font, close, 1);
-		if (this.contentWidth > 240) {
-			KapiTheme.trackedText(graphics, this.font, close, this.contentX + this.contentWidth - closeWidth, bottom + 11, KapiTheme.TEXT_DIM, 1);
-		}
+		this.renderScrollbar(graphics, top, bottom, this.settingsContentHeight());
 	}
 
-	private void renderSettingRow(GuiGraphics graphics, Setting<?> setting, int y, int mouseX, int mouseY) {
+	private void renderSettingRow(GuiGraphics graphics, Setting<?> setting, int index, int y, int mouseX, int mouseY) {
 		boolean hovered = this.isOver(mouseX, mouseY, this.contentX, y, this.contentWidth, SETTING_HEIGHT)
 				&& mouseY >= this.settingsTop() && mouseY < this.settingsBottom();
-		KapiTheme.roundedRect(graphics, this.contentX, y, this.contentWidth, SETTING_HEIGHT, 6, hovered ? KapiTheme.HOVER : KapiTheme.CARD);
+		float hover = this.animation("setting:" + index, hovered, 16.0F);
+
+		KapiTheme.roundedRect(graphics, this.contentX, y, this.contentWidth, SETTING_HEIGHT, 5,
+				KapiTheme.blend(KapiTheme.CARD, KapiTheme.HOVER, hover));
 
 		if (setting instanceof BooleanSetting bool) {
-			graphics.drawString(this.font, bool.name(), this.contentX + 12, y + 8, KapiTheme.TEXT, false);
-			graphics.drawString(this.font, bool.value() ? "Enabled" : "Disabled", this.contentX + 12, y + 19, KapiTheme.TEXT_DIM, false);
-			this.drawToggle(graphics, this.contentX + this.contentWidth - 40, y + 14, 28, 14, bool.value());
+			graphics.drawString(this.font, bool.name(), this.contentX + 10, y + 7, KapiTheme.TEXT, false);
+			graphics.drawString(this.font, bool.value() ? "Enabled" : "Disabled", this.contentX + 10, y + 18, KapiTheme.TEXT_DIM, false);
+			this.drawToggle(graphics, this.contentX + this.contentWidth - TOGGLE_WIDTH - 10,
+					y + (SETTING_HEIGHT - TOGGLE_HEIGHT) / 2, this.animateToggle(bool));
 		} else if (setting instanceof NumberSetting number) {
-			graphics.drawString(this.font, number.name(), this.contentX + 12, y + 8, KapiTheme.TEXT, false);
+			graphics.drawString(this.font, number.name(), this.contentX + 10, y + 6, KapiTheme.TEXT, false);
 			String value = this.formatNumber(number);
-			graphics.drawString(this.font, value, this.contentX + this.contentWidth - 12 - this.font.width(value), y + 8, KapiTheme.TEXT_MUTED, false);
+			graphics.drawString(this.font, value, this.contentX + this.contentWidth - 10 - this.font.width(value),
+					y + 6, KapiTheme.TEXT_MUTED, false);
 
-			int trackX = this.contentX + 12;
-			int trackY = y + 29;
-			int trackWidth = Math.max(1, this.contentWidth - 24);
+			int trackX = this.contentX + 10;
+			int trackY = y + 23;
+			int trackWidth = Math.max(1, this.contentWidth - 20);
 			graphics.fill(trackX, trackY, trackX + trackWidth, trackY + 3, 0xFF232329);
 
 			double progress = (number.value() - number.min()) / (number.max() - number.min());
 			int filled = (int) Math.round(trackWidth * Math.max(0.0, Math.min(1.0, progress)));
-			graphics.fill(trackX, trackY, trackX + filled, trackY + 3, KapiTheme.ACCENT);
-			KapiTheme.roundedRect(graphics, trackX + filled - 3, trackY - 2, 7, 7, 3, KapiTheme.ACCENT);
+			graphics.fill(trackX, trackY, trackX + filled, trackY + 3, KapiTheme.TEXT);
+			KapiTheme.roundedRect(graphics, trackX + filled - 3, trackY - 2, 7, 7, 3, KapiTheme.TEXT);
 		} else if (setting instanceof ColorSetting color) {
-			graphics.drawString(this.font, color.name(), this.contentX + 12, y + 8, KapiTheme.TEXT, false);
-			graphics.drawString(this.font, this.hex(color.value()), this.contentX + 12, y + 19, KapiTheme.TEXT_DIM, false);
+			graphics.drawString(this.font, color.name(), this.contentX + 10, y + 6, KapiTheme.TEXT, false);
+			graphics.drawString(this.font, this.hex(color.value()), this.contentX + 10, y + 18, KapiTheme.TEXT_DIM, false);
 
-			int swatchX = this.contentX + this.contentWidth - 32;
-			int swatchY = y + 11;
-			KapiTheme.roundedRect(graphics, swatchX, swatchY, 20, 20, 4, 0xFF3A3A42);
-			KapiTheme.roundedRect(graphics, swatchX + 1, swatchY + 1, 18, 18, 3, color.value());
+			int swatchX = this.contentX + this.contentWidth - 28;
+			int swatchY = y + (SETTING_HEIGHT - 18) / 2;
+			KapiTheme.roundedRect(graphics, swatchX, swatchY, 18, 18, 4, 0xFF3A3A42);
+			KapiTheme.roundedRect(graphics, swatchX + 1, swatchY + 1, 16, 16, 3, color.value());
+		} else if (setting instanceof EnumSetting<?> choice) {
+			graphics.drawString(this.font, choice.name(), this.contentX + 10, y + 13, KapiTheme.TEXT, false);
+
+			String value = this.displayOption(choice.value());
+			int valueWidth = this.font.width(value);
+			graphics.drawString(this.font, value, this.contentX + this.contentWidth - 26 - valueWidth,
+					y + 13, KapiTheme.TEXT_MUTED, false);
+			graphics.drawString(this.font, ">", this.contentX + this.contentWidth - 14, y + 13,
+					hover > 0.3F ? KapiTheme.TEXT : KapiTheme.TEXT_DIM, false);
 		}
 	}
 
 	private void renderColorPicker(GuiGraphics graphics, int mouseX, int mouseY) {
-		KapiTheme.trackedText(graphics, this.font, "PICK A COLOUR", this.contentX, this.panelY + 20, KapiTheme.TEXT, 1);
+		KapiTheme.scaledTrackedText(graphics, this.font, "COLOUR", this.contentX, this.panelY + 14, TITLE_SCALE, KapiTheme.TEXT, 2);
 
-		int doneX = this.contentX + this.contentWidth - 44;
-		boolean doneHovered = this.isOver(mouseX, mouseY, doneX, this.panelY + 14, 44, 18);
-		KapiTheme.trackedText(graphics, this.font, "DONE", doneX, this.panelY + 20, doneHovered ? KapiTheme.TEXT : KapiTheme.TEXT_MUTED, 1);
+		int doneX = this.contentX + this.contentWidth - 40;
+		boolean doneHovered = this.isOver(mouseX, mouseY, doneX, this.panelY + 10, 40, 16);
+		KapiTheme.trackedText(graphics, this.font, "DONE", doneX, this.panelY + 14,
+				doneHovered ? KapiTheme.TEXT : KapiTheme.TEXT_MUTED, 1);
 
-		graphics.fill(this.contentX, this.panelY + 36, this.contentX + this.contentWidth, this.panelY + 37, KapiTheme.DIVIDER);
+		graphics.fill(this.contentX, this.panelY + 30, this.contentX + this.contentWidth, this.panelY + 31, KapiTheme.DIVIDER);
 
 		int squareX = this.contentX;
-		int squareY = this.panelY + 50;
+		int squareY = this.squareY();
 		int squareWidth = this.pickerSquareWidth();
-		int squareHeight = 96;
+		int squareHeight = this.pickerSquareHeight();
 
 		int strips = 40;
 		for (int i = 0; i < strips; i++) {
@@ -312,46 +333,45 @@ public class KapiScreen extends Screen {
 		int markerY = squareY + Math.round((1.0F - hsv[2]) * squareHeight);
 		this.drawPickerMarker(graphics, markerX, markerY);
 
-		int hueY = squareY + squareHeight + 14;
+		int hueY = squareY + squareHeight + 10;
 		for (int i = 0; i < strips; i++) {
 			int color = hsvToRgb(i / (float) strips, 1.0F, 1.0F);
 			int x0 = squareX + i * squareWidth / strips;
 			int x1 = squareX + (i + 1) * squareWidth / strips;
-			graphics.fill(x0, hueY, x1, hueY + 10, color);
+			graphics.fill(x0, hueY, x1, hueY + 8, color);
 		}
-		graphics.renderOutline(squareX - 1, hueY - 1, squareWidth + 2, 12, 0xFF26262C);
+		graphics.renderOutline(squareX - 1, hueY - 1, squareWidth + 2, 10, 0xFF26262C);
 		int hueMarkerX = squareX + Math.round(this.pickerHue * squareWidth);
-		graphics.fill(hueMarkerX - 1, hueY - 2, hueMarkerX + 2, hueY + 12, 0xFFFFFFFF);
+		graphics.fill(hueMarkerX - 1, hueY - 2, hueMarkerX + 2, hueY + 10, 0xFFFFFFFF);
 
-		int infoY = hueY + 20;
-		if (infoY + 24 < this.panelY + this.panelHeight - 26) {
-			KapiTheme.roundedRect(graphics, squareX, infoY, 22, 22, 4, 0xFF3A3A42);
-			KapiTheme.roundedRect(graphics, squareX + 1, infoY + 1, 20, 20, 3, this.editingColor.value());
-			graphics.drawString(this.font, this.hex(this.editingColor.value()), squareX + 30, infoY + 7, KapiTheme.TEXT_MUTED, false);
+		int infoY = hueY + 16;
+		if (infoY + 18 < this.panelY + this.panelHeight - 20) {
+			KapiTheme.roundedRect(graphics, squareX, infoY, 18, 18, 4, 0xFF3A3A42);
+			KapiTheme.roundedRect(graphics, squareX + 1, infoY + 1, 16, 16, 3, this.editingColor.value());
+			graphics.drawString(this.font, this.hex(this.editingColor.value()), squareX + 24, infoY + 5, KapiTheme.TEXT_MUTED, false);
 		}
 
-		if (this.contentWidth >= 260) {
+		if (this.contentWidth >= 240) {
 			int presetX = this.presetX();
 			int presetY = this.presetY();
 			int columns = this.presetColumns();
 			for (int i = 0; i < PRESETS.length; i++) {
 				int x = presetX + (i % columns) * (PRESET_SIZE + PRESET_GAP);
 				int y = presetY + (i / columns) * (PRESET_SIZE + PRESET_GAP);
-				if (x + PRESET_SIZE > this.contentX + this.contentWidth || y + PRESET_SIZE > this.panelY + this.panelHeight - 30) {
+				if (x + PRESET_SIZE > this.contentX + this.contentWidth || y + PRESET_SIZE > this.panelY + this.panelHeight - 24) {
 					continue;
 				}
 
-				KapiTheme.roundedRect(graphics, x, y, PRESET_SIZE, PRESET_SIZE, 4, 0xFF2A2A31);
-				KapiTheme.roundedRect(graphics, x + 1, y + 1, PRESET_SIZE - 2, PRESET_SIZE - 2, 3, PRESETS[i]);
+				KapiTheme.roundedRect(graphics, x, y, PRESET_SIZE, PRESET_SIZE, 3, 0xFF2A2A31);
+				KapiTheme.roundedRect(graphics, x + 1, y + 1, PRESET_SIZE - 2, PRESET_SIZE - 2, 2, PRESETS[i]);
 				if ((PRESETS[i] & 0xFFFFFF) == (this.editingColor.value() & 0xFFFFFF)) {
 					graphics.renderOutline(x - 1, y - 1, PRESET_SIZE + 2, PRESET_SIZE + 2, 0xFFFFFFFF);
 				}
 			}
 		}
 
-		graphics.fill(this.contentX, this.panelY + this.panelHeight - 24, this.contentX + this.contentWidth,
-				this.panelY + this.panelHeight - 23, KapiTheme.DIVIDER);
-		KapiTheme.trackedText(graphics, this.font, "CLICK TO PICK", this.contentX, this.panelY + this.panelHeight - 18, KapiTheme.TEXT_DIM, 1);
+		graphics.fill(this.contentX, this.panelY + this.panelHeight - 20, this.contentX + this.contentWidth,
+				this.panelY + this.panelHeight - 19, KapiTheme.DIVIDER);
 	}
 
 	private void drawPickerMarker(GuiGraphics graphics, int x, int y) {
@@ -361,13 +381,15 @@ public class KapiScreen extends Screen {
 		graphics.fill(x + 2, y - 2, x + 3, y + 2, 0xFFFFFFFF);
 	}
 
-	private void drawToggle(GuiGraphics graphics, int x, int y, int width, int height, boolean enabled) {
-		int background = enabled ? KapiTheme.TEXT : 0xFF202026;
-		KapiTheme.roundedRect(graphics, x, y, width, height, height / 2, background);
+	private void drawToggle(GuiGraphics graphics, int x, int y, float progress) {
+		int background = KapiTheme.blend(0xFF202026, KapiTheme.TEXT, progress);
+		KapiTheme.roundedRect(graphics, x, y, TOGGLE_WIDTH, TOGGLE_HEIGHT, TOGGLE_HEIGHT / 2, background);
 
-		int knobSize = height - 4;
-		int knobX = enabled ? x + width - knobSize - 2 : x + 2;
-		KapiTheme.roundedRect(graphics, knobX, y + 2, knobSize, knobSize, knobSize / 2, enabled ? 0xFF0A0A0C : 0xFF8C8C96);
+		int knobSize = TOGGLE_HEIGHT - 4;
+		int travel = TOGGLE_WIDTH - knobSize - 4;
+		int knobX = x + 2 + Math.round(travel * progress);
+		KapiTheme.roundedRect(graphics, knobX, y + 2, knobSize, knobSize, knobSize / 2,
+				KapiTheme.blend(0xFF8C8C96, 0xFF0A0A0C, progress));
 	}
 
 	@Override
@@ -383,10 +405,22 @@ public class KapiScreen extends Screen {
 			return this.clickColorPicker(mouseX, mouseY);
 		}
 
-		if (this.openModule != null) {
-			if (this.isOver(mouseX, mouseY, this.contentX, this.panelY + 14, 64, 18)) {
+		for (int i = 0; i < this.categories.length; i++) {
+			int x = this.sidebarX + 7;
+			int y = this.categoryY(i);
+			int width = this.sidebarWidth - 14;
+			if (this.isOver(mouseX, mouseY, x, y, width, CATEGORY_HEIGHT)) {
+				this.selected = this.categories[i];
 				this.openModule = null;
-				this.scroll = 0;
+				this.resetScroll();
+				return true;
+			}
+		}
+
+		if (this.openModule != null) {
+			if (this.isOver(mouseX, mouseY, this.contentX, this.panelY + 10, 54, 16)) {
+				this.openModule = null;
+				this.resetScroll();
 				return true;
 			}
 
@@ -407,19 +441,19 @@ public class KapiScreen extends Screen {
 					return true;
 				}
 				if (setting instanceof NumberSetting number) {
-					if (mouseY >= y + 20) {
-						int trackX = this.contentX + 12;
-						int trackWidth = Math.max(1, this.contentWidth - 24);
-						double progress = (mouseX - trackX) / (double) trackWidth;
-						progress = Math.max(0.0, Math.min(1.0, progress));
-						number.set(number.min() + progress * (number.max() - number.min()));
-						ModuleManager.save();
-					}
+					this.draggingNumber = number;
+					this.updateNumber(number, mouseX);
 					return true;
 				}
 				if (setting instanceof ColorSetting color) {
 					this.editingColor = color;
 					this.pickerHue = rgbToHsv(color.value())[0];
+					this.pickerTarget = PickerTarget.NONE;
+					return true;
+				}
+				if (setting instanceof EnumSetting<?> choice) {
+					choice.cycle();
+					ModuleManager.save();
 					return true;
 				}
 			}
@@ -439,15 +473,16 @@ public class KapiScreen extends Screen {
 				continue;
 			}
 
-			boolean toggleHit = mouseX >= this.contentX + this.contentWidth - 40
+			boolean toggleHit = mouseX >= this.contentX + this.contentWidth - TOGGLE_WIDTH - 12
 					&& mouseX < this.contentX + this.contentWidth - 12
-					&& mouseY >= y + 7 && mouseY < y + 21;
+					&& mouseY >= y + (MODULE_HEIGHT - TOGGLE_HEIGHT) / 2
+					&& mouseY < y + (MODULE_HEIGHT + TOGGLE_HEIGHT) / 2;
 			KapiModule module = Modules.ALL.get(i);
 			if (toggleHit) {
 				module.setEnabled(!module.isEnabled());
 			} else {
 				this.openModule = module;
-				this.scroll = 0;
+				this.resetScroll();
 			}
 			return true;
 		}
@@ -458,30 +493,62 @@ public class KapiScreen extends Screen {
 		return true;
 	}
 
+	@Override
+	public boolean mouseDragged(MouseButtonEvent click, double dragX, double dragY) {
+		if (click.button() == 0) {
+			if (this.draggingNumber != null) {
+				this.updateNumber(this.draggingNumber, click.x());
+				return true;
+			}
+			if (this.editingColor != null && this.pickerTarget != PickerTarget.NONE) {
+				this.updatePickerColor(click.x(), click.y());
+				return true;
+			}
+		}
+		return super.mouseDragged(click, dragX, dragY);
+	}
+
+	@Override
+	public boolean mouseReleased(MouseButtonEvent click) {
+		if (click.button() == 0) {
+			if (this.draggingNumber != null) {
+				this.draggingNumber = null;
+				ModuleManager.save();
+				return true;
+			}
+			if (this.pickerTarget != PickerTarget.NONE) {
+				this.pickerTarget = PickerTarget.NONE;
+				ModuleManager.save();
+				return true;
+			}
+		}
+		return super.mouseReleased(click);
+	}
+
 	private boolean clickColorPicker(double mouseX, double mouseY) {
-		int doneX = this.contentX + this.contentWidth - 44;
-		if (this.isOver(mouseX, mouseY, doneX, this.panelY + 14, 44, 18)) {
+		int doneX = this.contentX + this.contentWidth - 40;
+		if (this.isOver(mouseX, mouseY, doneX, this.panelY + 10, 40, 16)) {
 			this.editingColor = null;
+			this.pickerTarget = PickerTarget.NONE;
+			ModuleManager.save();
 			return true;
 		}
 
 		int squareX = this.contentX;
-		int squareY = this.panelY + 50;
+		int squareY = this.squareY();
 		int squareWidth = this.pickerSquareWidth();
-		int squareHeight = 96;
+		int squareHeight = this.pickerSquareHeight();
 
 		if (this.isOver(mouseX, mouseY, squareX, squareY, squareWidth, squareHeight)) {
-			float saturation = (float) Math.max(0.0, Math.min(1.0, (mouseX - squareX) / squareWidth));
-			float value = 1.0F - (float) Math.max(0.0, Math.min(1.0, (mouseY - squareY) / squareHeight));
-			this.applyPickerColor(hsvToRgb(this.pickerHue, saturation, value));
+			this.pickerTarget = PickerTarget.SATURATION_VALUE;
+			this.updatePickerColor(mouseX, mouseY);
 			return true;
 		}
 
-		int hueY = squareY + squareHeight + 14;
-		if (this.isOver(mouseX, mouseY, squareX - 2, hueY - 4, squareWidth + 4, 18)) {
-			this.pickerHue = (float) Math.max(0.0, Math.min(1.0, (mouseX - squareX) / squareWidth));
-			float[] hsv = rgbToHsv(this.editingColor.value());
-			this.applyPickerColor(hsvToRgb(this.pickerHue, hsv[1], hsv[2]));
+		int hueY = squareY + squareHeight + 10;
+		if (this.isOver(mouseX, mouseY, squareX - 2, hueY - 4, squareWidth + 4, 16)) {
+			this.pickerTarget = PickerTarget.HUE;
+			this.updatePickerColor(mouseX, mouseY);
 			return true;
 		}
 
@@ -500,13 +567,41 @@ public class KapiScreen extends Screen {
 		return true;
 	}
 
+	private void updatePickerColor(double mouseX, double mouseY) {
+		if (this.editingColor == null) {
+			return;
+		}
+
+		int squareX = this.contentX;
+		int squareY = this.squareY();
+		int squareWidth = Math.max(1, this.pickerSquareWidth());
+		int squareHeight = Math.max(1, this.pickerSquareHeight());
+
+		if (this.pickerTarget == PickerTarget.SATURATION_VALUE) {
+			float saturation = (float) Math.max(0.0, Math.min(1.0, (mouseX - squareX) / squareWidth));
+			float value = 1.0F - (float) Math.max(0.0, Math.min(1.0, (mouseY - squareY) / squareHeight));
+			this.applyPickerColor(hsvToRgb(this.pickerHue, saturation, value));
+		} else if (this.pickerTarget == PickerTarget.HUE) {
+			this.pickerHue = (float) Math.max(0.0, Math.min(1.0, (mouseX - squareX) / squareWidth));
+			float[] hsv = rgbToHsv(this.editingColor.value());
+			this.applyPickerColor(hsvToRgb(this.pickerHue, hsv[1], hsv[2]));
+		}
+	}
+
+	private void updateNumber(NumberSetting number, double mouseX) {
+		int trackX = this.contentX + 10;
+		int trackWidth = Math.max(1, this.contentWidth - 20);
+		double progress = (mouseX - trackX) / (double) trackWidth;
+		progress = Math.max(0.0, Math.min(1.0, progress));
+		number.set(number.min() + progress * (number.max() - number.min()));
+	}
+
 	private void applyPickerColor(int color) {
 		this.editingColor.set(0xFF000000 | (color & 0xFFFFFF));
-		ModuleManager.save();
 	}
 
 	private int presetAt(double mouseX, double mouseY) {
-		if (this.contentWidth < 260) {
+		if (this.contentWidth < 240) {
 			return -1;
 		}
 
@@ -514,6 +609,9 @@ public class KapiScreen extends Screen {
 		for (int i = 0; i < PRESETS.length; i++) {
 			int x = this.presetX() + (i % columns) * (PRESET_SIZE + PRESET_GAP);
 			int y = this.presetY() + (i / columns) * (PRESET_SIZE + PRESET_GAP);
+			if (x + PRESET_SIZE > this.contentX + this.contentWidth || y + PRESET_SIZE > this.panelY + this.panelHeight - 24) {
+				continue;
+			}
 			if (this.isOver(mouseX, mouseY, x, y, PRESET_SIZE, PRESET_SIZE)) {
 				return i;
 			}
@@ -523,14 +621,13 @@ public class KapiScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-		if (this.editingColor == null && mouseX >= this.contentX && mouseX < this.contentX + this.contentWidth) {
-			boolean list = this.openModule == null;
-			int top = list ? this.listTop() : this.settingsTop();
-			int bottom = list ? this.listBottom() : this.settingsBottom();
-			if (mouseY >= top && mouseY < bottom) {
-				this.scroll -= verticalAmount * 14.0;
-				return true;
+		if (this.editingColor == null
+				&& this.isOver(mouseX, mouseY, this.panelX, this.panelY, this.panelWidth, this.panelHeight)) {
+			double max = this.openModule == null ? this.maxListScroll() : this.maxSettingsScroll();
+			if (max > 0.0) {
+				this.scrollTarget = Math.max(0.0, Math.min(this.scrollTarget - verticalAmount * 20.0, max));
 			}
+			return true;
 		}
 		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
 	}
@@ -540,9 +637,12 @@ public class KapiScreen extends Screen {
 		if (event.isEscape() && this.openModule != null) {
 			if (this.editingColor != null) {
 				this.editingColor = null;
+				this.pickerTarget = PickerTarget.NONE;
+				this.draggingNumber = null;
 			} else {
 				this.openModule = null;
-				this.scroll = 0;
+				this.draggingNumber = null;
+				this.resetScroll();
 			}
 			return true;
 		}
@@ -550,20 +650,94 @@ public class KapiScreen extends Screen {
 	}
 
 	@Override
+	public void onClose() {
+		ModuleManager.save();
+		super.onClose();
+	}
+
+	@Override
 	public boolean isPauseScreen() {
 		return false;
 	}
 
+	private float animation(String key, boolean active, float speed) {
+		float goal = active ? 1.0F : 0.0F;
+		float current = this.animations.getOrDefault(key, goal == 0.0F ? 0.0F : 1.0F);
+		float factor = 1.0F - (float) Math.exp(-this.deltaSeconds * speed);
+		float value = current + (goal - current) * factor;
+		if (Math.abs(goal - value) < 0.002F) {
+			value = goal;
+		}
+		this.animations.put(key, value);
+		return value;
+	}
+
+	private float animateToggle(KapiModule module) {
+		return this.animateToggle(module.id(), module.isEnabled());
+	}
+
+	private float animateToggle(BooleanSetting setting) {
+		return this.animateToggle(setting.id(), setting.value());
+	}
+
+	private float animateToggle(String key, boolean enabled) {
+		float goal = enabled ? 1.0F : 0.0F;
+		float current = this.toggles.getOrDefault(key, goal);
+		float factor = 1.0F - (float) Math.exp(-this.deltaSeconds * 17.0F);
+		float value = current + (goal - current) * factor;
+		if (Math.abs(goal - value) < 0.002F) {
+			value = goal;
+		}
+		this.toggles.put(key, value);
+		return value;
+	}
+
+	private void easeScroll(double max) {
+		if (this.scrollTarget < 0.0) {
+			this.scrollTarget = 0.0;
+		}
+		if (this.scrollTarget > max) {
+			this.scrollTarget = max;
+		}
+		float factor = 1.0F - (float) Math.exp(-this.deltaSeconds * 16.0F);
+		this.scroll += (this.scrollTarget - this.scroll) * factor;
+		if (Math.abs(this.scrollTarget - this.scroll) < 0.05) {
+			this.scroll = this.scrollTarget;
+		}
+	}
+
+	private void resetScroll() {
+		this.scroll = 0.0;
+		this.scrollTarget = 0.0;
+	}
+
+	private void renderScrollbar(GuiGraphics graphics, int top, int bottom, int contentHeight) {
+		int viewport = bottom - top;
+		if (contentHeight <= viewport) {
+			return;
+		}
+
+		double max = contentHeight - viewport;
+		double visible = viewport / (double) contentHeight;
+		int thumbHeight = Math.max(10, (int) Math.round(viewport * visible));
+		int travel = viewport - thumbHeight;
+		int thumbY = top + (int) Math.round(travel * (this.scroll / max));
+
+		int x = this.contentX + this.contentWidth - 2;
+		graphics.fill(x, top, x + 2, bottom, 0x2EFFFFFF);
+		KapiTheme.roundedRect(graphics, x, thumbY, 2, thumbHeight, 1, 0x73F4F4F6);
+	}
+
 	private int categoryY(int index) {
-		return this.sidebarY + 86 + index * (CATEGORY_HEIGHT + CATEGORY_GAP);
+		return this.sidebarY + 51 + index * (CATEGORY_HEIGHT + CATEGORY_GAP);
 	}
 
 	private int listTop() {
-		return this.panelY + 78;
+		return this.panelY + 39;
 	}
 
 	private int listBottom() {
-		return this.panelY + this.panelHeight - 30;
+		return this.panelY + this.panelHeight - 25;
 	}
 
 	private int listContentHeight() {
@@ -583,11 +757,11 @@ public class KapiScreen extends Screen {
 	}
 
 	private int settingsTop() {
-		return this.panelY + 84;
+		return this.panelY + 48;
 	}
 
 	private int settingsBottom() {
-		return this.panelY + this.panelHeight - 30;
+		return this.panelY + this.panelHeight - 25;
 	}
 
 	private int settingsContentHeight() {
@@ -609,17 +783,25 @@ public class KapiScreen extends Screen {
 		return Math.max(0, this.settingsContentHeight() - (this.settingsBottom() - this.settingsTop()));
 	}
 
+	private int squareY() {
+		return this.panelY + 38;
+	}
+
+	private int pickerSquareHeight() {
+		return 96;
+	}
+
 	private int pickerSquareWidth() {
-		int reserved = this.contentWidth >= 260 ? 150 : 24;
-		return Math.min(170, Math.max(80, this.contentWidth - reserved));
+		int reserved = this.contentWidth >= 240 ? 132 : 18;
+		return Math.min(140, Math.max(70, this.contentWidth - reserved));
 	}
 
 	private int presetX() {
-		return this.contentX + this.pickerSquareWidth() + 16;
+		return this.contentX + this.pickerSquareWidth() + 14;
 	}
 
 	private int presetY() {
-		return this.panelY + 50;
+		return this.squareY();
 	}
 
 	private int presetColumns() {
@@ -629,21 +811,6 @@ public class KapiScreen extends Screen {
 
 	private boolean isOver(double mouseX, double mouseY, int x, int y, int width, int height) {
 		return mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height;
-	}
-
-	private String trim(String text, int maxWidth) {
-		if (this.font.width(text) <= maxWidth) {
-			return text;
-		}
-		StringBuilder builder = new StringBuilder();
-		for (int i = 0; i < text.length(); i++) {
-			String candidate = builder.toString() + text.charAt(i) + "...";
-			if (this.font.width(candidate) > maxWidth) {
-				break;
-			}
-			builder.append(text.charAt(i));
-		}
-		return builder + "...";
 	}
 
 	private String formatNumber(NumberSetting setting) {
@@ -658,9 +825,12 @@ public class KapiScreen extends Screen {
 		return String.format(Locale.ROOT, "#%06X", color & 0xFFFFFF);
 	}
 
-	private String guiKeyName() {
-		KeyMapping key = KapiClient.getOpenGuiKey();
-		return key == null ? "GUI KEY" : key.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
+	private String displayOption(Enum<?> value) {
+		String text = value.name().replace('_', ' ').toLowerCase(Locale.ROOT);
+		if (text.isEmpty()) {
+			return text;
+		}
+		return Character.toUpperCase(text.charAt(0)) + text.substring(1);
 	}
 
 	private static int hsvToRgb(float hue, float saturation, float value) {

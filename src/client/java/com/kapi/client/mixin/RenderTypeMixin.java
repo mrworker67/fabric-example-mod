@@ -28,7 +28,7 @@ public abstract class RenderTypeMixin {
 		String type = this.name;
 		if ("glint".equals(type) || "glint_translucent".equals(type)
 				|| "entity_glint".equals(type) || "armor_entity_glint".equals(type)) {
-			int color = Modules.CUSTOM_GLINT.glintColor.value();
+			int color = Modules.CUSTOM_GLINT.renderColor();
 			args.set(0, ARGB.red(color) / 255.0F);
 			args.set(1, ARGB.green(color) / 255.0F);
 			args.set(2, ARGB.blue(color) / 255.0F);

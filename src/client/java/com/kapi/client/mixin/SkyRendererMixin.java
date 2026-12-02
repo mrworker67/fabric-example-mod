@@ -17,8 +17,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class SkyRendererMixin {
 	@Inject(method = "extractRenderState", at = @At("RETURN"))
 	private void kapi$skyColour(ClientLevel level, float partialTicks, Camera camera, SkyRenderState state, CallbackInfo info) {
-		if (Modules.CUSTOM_SKY.isEnabled() && state.skybox != DimensionType.Skybox.NONE) {
-			state.skyColor = Modules.CUSTOM_SKY.skyColor.value();
+		if (Modules.CUSTOM_SKY.auroraActive() && state.skybox == DimensionType.Skybox.OVERWORLD) {
+			state.skyColor = Modules.CUSTOM_SKY.skyColor();
+			if (state.sunriseAndSunsetColor != 0) {
+				state.sunriseAndSunsetColor = Modules.CUSTOM_SKY.horizonColor();
+			}
+			state.starBrightness = Math.max(state.starBrightness, 0.85F);
 		}
 	}
 }

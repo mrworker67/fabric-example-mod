@@ -2,6 +2,7 @@ package com.kapi.client.gui;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
 
 /**
  * Shared colors and small drawing helpers for Kapi's monochrome interface.
@@ -76,6 +77,33 @@ public final class KapiTheme {
 		graphics.pose().scale(scale, scale);
 		trackedText(graphics, font, text, 0, 0, color, tracking);
 		graphics.pose().popMatrix();
+	}
+
+	/**
+	 * Draws a component (for example text using a custom font) at an arbitrary scale.
+	 */
+	public static void scaledComponentText(GuiGraphics graphics, Font font, Component text, int x, int y, float scale, int color) {
+		graphics.pose().pushMatrix();
+		graphics.pose().translate(x, y);
+		graphics.pose().scale(scale, scale);
+		graphics.drawString(font, text, 0, 0, color, false);
+		graphics.pose().popMatrix();
+	}
+
+	/**
+	 * Blends two ARGB colours; used for smooth hover and toggle animations.
+	 */
+	public static int blend(int from, int to, float amount) {
+		float t = Math.max(0.0F, Math.min(1.0F, amount));
+		int alpha = channel(from, 24) + Math.round((channel(to, 24) - channel(from, 24)) * t);
+		int red = channel(from, 16) + Math.round((channel(to, 16) - channel(from, 16)) * t);
+		int green = channel(from, 8) + Math.round((channel(to, 8) - channel(from, 8)) * t);
+		int blue = channel(from, 0) + Math.round((channel(to, 0) - channel(from, 0)) * t);
+		return (alpha << 24) | (red << 16) | (green << 8) | blue;
+	}
+
+	private static int channel(int color, int shift) {
+		return (color >>> shift) & 0xFF;
 	}
 
 	/**

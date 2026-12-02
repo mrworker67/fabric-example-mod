@@ -1,6 +1,5 @@
 package com.kapi.client.mixin;
 
-import com.kapi.client.module.Modules;
 import com.kapi.client.module.modules.ZoomModule;
 
 import net.minecraft.client.Camera;
@@ -15,8 +14,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public class GameRendererMixin {
 	@Inject(method = "getFov", at = @At("RETURN"), cancellable = true)
 	private void kapi$applyZoom(Camera camera, float partialTicks, boolean applyEffects, CallbackInfoReturnable<Float> info) {
-		if (applyEffects && Modules.ZOOM.isEnabled()) {
-			info.setReturnValue(info.getReturnValue() * ZoomModule.fovMultiplier());
+		if (applyEffects) {
+			float multiplier = ZoomModule.fovMultiplier();
+			if (multiplier != 1.0F) {
+				info.setReturnValue(info.getReturnValue() * multiplier);
+			}
 		}
 	}
 }

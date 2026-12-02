@@ -14,6 +14,7 @@ public class LightTextureMixin {
 	// The seventh float in the lightmap UBO is the gamma/brightness value.
 	@Redirect(method = "updateLightTexture", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/buffers/Std140Builder;putFloat(F)Lcom/mojang/blaze3d/buffers/Std140Builder;", ordinal = 6))
 	private Std140Builder kapi$fullbright(Std140Builder builder, float brightness) {
-		return builder.putFloat(Modules.FULLBRIGHT.isEnabled() ? 1.0F : brightness);
+		float target = Modules.FULLBRIGHT.visibleBrightness();
+		return builder.putFloat(Math.min(1.0F, Math.max(brightness, target)));
 	}
 }

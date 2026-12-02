@@ -52,4 +52,10 @@ public abstract class KapiModule {
 	public List<Setting<?>> settings() {
 		return Collections.unmodifiableList(this.settings);
 	}
+
+	/**
+	 * Called once per client tick so modules can ease animated values toward their targets.
+	 */
+	public void tick() {
+	}
 }

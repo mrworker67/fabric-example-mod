@@ -20,16 +20,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class ItemEntityRendererMixin {
 	@Redirect(method = "submit", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/item/ItemEntity;getSpin(FF)F"))
 	private static float kapi$spin(float ageInTicks, float bobOffset) {
-		if (Modules.ITEM_PHYSICS.isEnabled() && !Modules.ITEM_PHYSICS.spin.value()) {
+		float speed = Modules.ITEM_PHYSICS.visibleSpin();
+		if (speed <= 0.001F) {
 			return 0.0F;
 		}
-		return ItemEntity.getSpin(ageInTicks, bobOffset);
+		float spin = ItemEntity.getSpin(ageInTicks, bobOffset);
+		return Math.abs(speed - 1.0F) < 0.001F ? spin : spin * speed;
 	}
 
 	@Inject(method = "submit", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/entity/ItemEntityRenderer;submitMultipleFromCount(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;ILnet/minecraft/client/renderer/entity/state/ItemClusterRenderState;Lnet/minecraft/util/RandomSource;Lnet/minecraft/world/phys/AABB;)V"))
 	private void kapi$flatten(ItemEntityRenderState state, PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState camera, CallbackInfo info) {
-		if (Modules.ITEM_PHYSICS.isEnabled()) {
-			poseStack.mulPose(Axis.XP.rotationDegrees(Modules.ITEM_PHYSICS.tilt.value().floatValue()));
+		float tilt = Modules.ITEM_PHYSICS.visibleTilt();
+		if (tilt > 0.01F) {
+			poseStack.mulPose(Axis.XP.rotationDegrees(tilt));
 		}
 	}
 }

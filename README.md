@@ -15,13 +15,14 @@ All modules live in the **Visuals** category and start disabled. Click a module 
 
 | Module | What it does | Settings |
 | --- | --- | --- |
-| Custom Sky | Recolours the sky in dimensions that have one | Sky colour |
-| Custom Glint | Recolours the enchantment glint | Glint colour |
-| Item Physics | Lays dropped items flat on the ground | Flat tilt, Spin |
-| Fullbright | Pushes the light map to full brightness | - |
-| Block Outline | Recolours and resizes the block outline | Outline colour, Outline width |
-| Zoom | Hold the zoom key for a closer look | Zoom amount |
+| Custom Sky | Turns the sky into an animated aurora night without changing fog | Sky theme, Aurora intensity |
+| Custom Glint | Recolours the enchantment glint | Glint colour, Glint brightness, Rainbow glint, Rainbow speed |
+| Item Physics | Lays dropped items flat on the ground | Flat tilt, Spin, Spin speed |
+| Fullbright | Raises the light map with a smooth fade | Brightness |
+| Block Outline | Recolours, resizes and pulses the block outline | Outline colour, Outline width, Outline opacity, Pulse |
+| Zoom | Hold the zoom key for a smooth, closer look | Zoom amount, Smoothness |
 | Viewmodel | Moves and scales the first-person hands | Horizontal offset, Vertical offset, Depth offset, Scale |
+| Freelook | Looks around with a smooth camera that ignores block collision | Camera distance, Look smoothing |
 
 Every colour setting opens a full saturation/brightness picker with a hue bar, a live hex readout and twelve quick presets.
 
@@ -29,6 +30,7 @@ Every colour setting opens a full saturation/brightness picker with a hue bar, a
 
 - **Right Shift** - open or close the interface
 - **C** - hold to zoom (with the Zoom module enabled)
+- **Left Alt** - hold for freelook (with the Freelook module enabled)
 - **Esc** - close the interface, go back from settings, or close the colour picker
 - **Scroll wheel** - scroll a long module or settings list
 

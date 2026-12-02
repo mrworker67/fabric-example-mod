@@ -3,6 +3,7 @@ package com.kapi.client.module;
 import com.kapi.client.module.modules.BlockOutlineModule;
 import com.kapi.client.module.modules.CustomGlintModule;
 import com.kapi.client.module.modules.CustomSkyModule;
+import com.kapi.client.module.modules.FreelookModule;
 import com.kapi.client.module.modules.FullbrightModule;
 import com.kapi.client.module.modules.ItemPhysicsModule;
 import com.kapi.client.module.modules.ViewmodelModule;
@@ -18,6 +19,7 @@ public final class Modules {
 	public static final BlockOutlineModule BLOCK_OUTLINE = new BlockOutlineModule();
 	public static final ZoomModule ZOOM = new ZoomModule();
 	public static final ViewmodelModule VIEWMODEL = new ViewmodelModule();
+	public static final FreelookModule FREELOOK = new FreelookModule();
 
 	public static final List<KapiModule> ALL = List.of(
 			CUSTOM_SKY,
@@ -26,9 +28,16 @@ public final class Modules {
 			FULLBRIGHT,
 			BLOCK_OUTLINE,
 			ZOOM,
-			VIEWMODEL
+			VIEWMODEL,
+			FREELOOK
 	);
 
 	private Modules() {
+	}
+
+	public static void tick() {
+		for (KapiModule module : ALL) {
+			module.tick();
+		}
 	}
 }
