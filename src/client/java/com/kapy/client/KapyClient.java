@@ -1,0 +1,82 @@
+package com.kapy.client;
+
+import com.kapy.Kapy;
+import com.kapy.client.gui.KapyScreen;
+import com.kapy.client.module.ModuleManager;
+import com.kapy.client.module.Modules;
+import com.kapy.client.render.AuroraSkyRenderer;
+import com.mojang.blaze3d.platform.InputConstants;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+
+import org.lwjgl.glfw.GLFW;
+
+public class KapyClient implements ClientModInitializer {
+	public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(Kapy.id("client"));
+
+	private static KeyMapping openGuiKey;
+	private static KeyMapping zoomKey;
+	private static KeyMapping freelookKey;
+
+	@Override
+	public void onInitializeClient() {
+		ModuleManager.load();
+
+		openGuiKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"key.kapy.open_gui",
+				InputConstants.Type.KEYSYM,
+				GLFW.GLFW_KEY_RIGHT_SHIFT,
+				CATEGORY
+		));
+
+		zoomKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"key.kapy.zoom",
+				InputConstants.Type.KEYSYM,
+				GLFW.GLFW_KEY_C,
+				CATEGORY
+		));
+
+		freelookKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"key.kapy.freelook",
+				InputConstants.Type.KEYSYM,
+				GLFW.GLFW_KEY_LEFT_ALT,
+				CATEGORY
+		));
+
+		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			while (openGuiKey.consumeClick()) {
+				toggle(client);
+			}
+			Modules.tick();
+		});
+
+		WorldRenderEvents.BEFORE_ENTITIES.register(AuroraSkyRenderer::render);
+
+		Kapy.LOGGER.info("{} ready - press Right Shift to open the interface", Kapy.NAME);
+	}
+
+	private static void toggle(Minecraft client) {
+		if (client.screen instanceof KapyScreen) {
+			client.setScreen(null);
+		} else if (client.screen == null) {
+			client.setScreen(new KapyScreen());
+		}
+	}
+
+	public static KeyMapping getOpenGuiKey() {
+		return openGuiKey;
+	}
+
+	public static KeyMapping getZoomKey() {
+		return zoomKey;
+	}
+
+	public static KeyMapping getFreelookKey() {
+		return freelookKey;
+	}
+}

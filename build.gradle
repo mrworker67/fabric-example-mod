@@ -11,7 +11,7 @@ loom {
 	splitEnvironmentSourceSets()
 
 	mods {
-		"kapi" {
+		"kapy" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
 		}
@@ -19,22 +19,22 @@ loom {
 }
 
 // ---------------------------------------------------------------------------
-// Kapi Client versioning
+// Kapy Client versioning
 //
 // version.json holds the current version and a fingerprint of everything that
 // goes into the mod jar. Whenever that fingerprint changes, the patch version
 // is bumped automatically (1.0.0 -> 1.0.1 -> 1.0.2 ...).
 // ---------------------------------------------------------------------------
-def kapiVersionStateFile = layout.projectDirectory.file('version.json').asFile
-def kapiRootPath = rootDir.absolutePath.replace(File.separator, '/')
+def kapyVersionStateFile = layout.projectDirectory.file('version.json').asFile
+def kapyRootPath = rootDir.absolutePath.replace(File.separator, '/')
 
-def kapiFingerprint = {
+def kapyFingerprint = {
 	def digest = java.security.MessageDigest.getInstance('SHA-256')
 	def files = fileTree('src').files + files('build.gradle', 'settings.gradle').files
 	files.findAll { it.isFile() }.sort { it.absolutePath }.each { file ->
 		def path = file.absolutePath.replace(File.separator, '/')
-		if (path.startsWith(kapiRootPath + '/')) {
-			path = path.substring(kapiRootPath.length() + 1)
+		if (path.startsWith(kapyRootPath + '/')) {
+			path = path.substring(kapyRootPath.length() + 1)
 		}
 		digest.update(path.getBytes('UTF-8'))
 		digest.update((byte) 0)
@@ -44,31 +44,31 @@ def kapiFingerprint = {
 	digest.digest().encodeHex().toString()
 }()
 
-def kapiState = new groovy.json.JsonSlurper().parse(kapiVersionStateFile)
-def kapiVersionValue = kapiState.version.toString()
-def kapiStoredFingerprint = kapiState.hash == null ? '' : kapiState.hash.toString()
+def kapyState = new groovy.json.JsonSlurper().parse(kapyVersionStateFile)
+def kapyVersionValue = kapyState.version.toString()
+def kapyStoredFingerprint = kapyState.hash == null ? '' : kapyState.hash.toString()
 
-if (kapiStoredFingerprint.isEmpty() || kapiStoredFingerprint != kapiFingerprint) {
-	if (!kapiStoredFingerprint.isEmpty()) {
-		def parts = kapiVersionValue.tokenize('.')
+if (kapyStoredFingerprint.isEmpty() || kapyStoredFingerprint != kapyFingerprint) {
+	if (!kapyStoredFingerprint.isEmpty()) {
+		def parts = kapyVersionValue.tokenize('.')
 		while (parts.size() < 3) {
 			parts << '0'
 		}
 		parts[2] = ((parts[2] as int) + 1).toString()
-		kapiVersionValue = parts.join('.')
-		println "[Kapi Client] Changes detected - version bumped to ${kapiVersionValue}"
+		kapyVersionValue = parts.join('.')
+		println "[Kapy Client] Changes detected - version bumped to ${kapyVersionValue}"
 	}
 
-	kapiState.version = kapiVersionValue
-	kapiState.hash = kapiFingerprint
-	kapiVersionStateFile.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(kapiState)) + '\n', 'UTF-8')
+	kapyState.version = kapyVersionValue
+	kapyState.hash = kapyFingerprint
+	kapyVersionStateFile.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(kapyState)) + '\n', 'UTF-8')
 
-	def kapiPropertiesFile = file('gradle.properties')
-	def kapiProperties = kapiPropertiesFile.getText('UTF-8')
-	kapiPropertiesFile.setText(kapiProperties.replaceAll(/(?m)^version=.*$/, "version=${kapiVersionValue}"), 'UTF-8')
+	def kapyPropertiesFile = file('gradle.properties')
+	def kapyProperties = kapyPropertiesFile.getText('UTF-8')
+	kapyPropertiesFile.setText(kapyProperties.replaceAll(/(?m)^version=.*$/, "version=${kapyVersionValue}"), 'UTF-8')
 }
 
-version = kapiVersionValue
+version = kapyVersionValue
 
 dependencies {
 	// To change the versions see the gradle.properties file
@@ -81,10 +81,10 @@ dependencies {
 }
 
 processResources {
-	inputs.property 'version', kapiVersionValue
+	inputs.property 'version', kapyVersionValue
 
 	filesMatching('fabric.mod.json') {
-		expand 'version': kapiVersionValue
+		expand 'version': kapyVersionValue
 	}
 }
 

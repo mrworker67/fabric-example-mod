@@ -1,0 +1,20 @@
+{
+	"required": true,
+	"package": "com.kapy.client.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"CameraMixin",
+		"EntityRenderDispatcherMixin",
+		"EntityTurnMixin",
+		"GameRendererMixin",
+		"ItemEntityRendererMixin",
+		"ItemInHandRendererMixin",
+		"LevelRendererMixin",
+		"LightTextureMixin",
+		"RenderTypeMixin",
+		"SkyRendererMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

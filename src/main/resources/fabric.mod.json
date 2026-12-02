@@ -1,26 +1,26 @@
 {
 	"schemaVersion": 1,
-	"id": "kapi",
+	"id": "kapy",
 	"version": "${version}",
-	"name": "Kapi Client",
+	"name": "Kapy Client",
 	"description": "A clean, black-themed client for Minecraft Java Edition on Fabric 1.21.11.",
 	"authors": [
-		"Kapi"
+		"Kapy"
 	],
 	"license": "CC0-1.0",
-	"icon": "assets/kapi/icon.png",
+	"icon": "assets/kapy/icon.png",
 	"environment": "client",
 	"entrypoints": {
 		"main": [
-			"com.kapi.Kapi"
+			"com.kapy.Kapy"
 		],
 		"client": [
-			"com.kapi.client.KapiClient"
+			"com.kapy.client.KapyClient"
 		]
 	},
 	"mixins": [
 		{
-			"config": "kapi.client.mixins.json",
+			"config": "kapy.client.mixins.json",
 			"environment": "client"
 		}
 	],

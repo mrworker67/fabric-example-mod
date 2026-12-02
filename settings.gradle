@@ -10,4 +10,4 @@ pluginManagement {
 }
 
 // Should match your modid
-rootProject.name = 'kapi-client'
+rootProject.name = 'kapy-client'

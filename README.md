@@ -1,4 +1,4 @@
-# Kapi Client
+# Kapy Client
 
 A clean, black-themed client for **Minecraft Java Edition 1.21.11** on **Fabric**.
 
@@ -11,7 +11,7 @@ A clean, black-themed client for **Minecraft Java Edition 1.21.11** on **Fabric*
 
 ## Modules
 
-All modules live in the **Visuals** category and start disabled. Click a module row to open its settings, or click the toggle on the right of the row to enable it.
+The current modules live in the **Visuals** category and start disabled. **Combat**, **DonutSMP**, **Misc** and **Basefinding** are included as empty categories ready for future modules. Click a module row to open its settings, or click the toggle on the right of the row to enable it.
 
 | Module | What it does | Settings |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ All modules live in the **Visuals** category and start disabled. Click a module 
 | Block Outline | Recolours, resizes and pulses the block outline | Outline colour, Outline width, Outline opacity, Pulse |
 | Zoom | Hold the zoom key for a smooth, closer look | Zoom amount, Smoothness |
 | Viewmodel | Moves and scales the first-person hands | Horizontal offset, Vertical offset, Depth offset, Scale |
-| Freelook | Looks around with a smooth camera that ignores block collision | Camera distance, Look smoothing |
+| Freelook | Looks around with a smooth camera that ignores block collision and hides your body while active | Camera distance, Look smoothing, Look sensitivity |
 
 Every colour setting opens a full saturation/brightness picker with a hue bar, a live hex readout and twelve quick presets.
 
@@ -34,11 +34,11 @@ Every colour setting opens a full saturation/brightness picker with a hue bar, a
 - **Esc** - close the interface, go back from settings, or close the colour picker
 - **Scroll wheel** - scroll a long module or settings list
 
-Keys can be changed in **Options > Controls > Key Binds > Kapi Client**.
+Keys can be changed in **Options > Controls > Key Binds > Kapy Client**.
 
 ## Config
 
-Modules and their settings are saved to `config/kapi.json` and loaded when the game starts.
+Modules and their settings are saved to `config/kapy.json` and loaded when the game starts.
 
 ## Versioning
 
