@@ -5,6 +5,7 @@ import com.kapy.client.module.KapyModule;
 import com.kapy.client.module.ModuleManager;
 import com.kapy.client.module.Modules;
 import com.kapy.client.module.setting.BooleanSetting;
+import com.kapy.client.module.setting.ButtonSetting;
 import com.kapy.client.module.setting.ColorSetting;
 import com.kapy.client.module.setting.EnumSetting;
 import com.kapy.client.module.setting.NumberSetting;
@@ -340,6 +341,15 @@ public class KapyScreen extends Screen {
 			}
 			graphics.drawString(this.font, value + (editing ? "_" : ""), boxX + 5, boxY + 3,
 					editing ? KapyTheme.TEXT : KapyTheme.TEXT_MUTED, false);
+		} else if (setting instanceof ButtonSetting button) {
+			int buttonX = this.contentX + 10;
+			int buttonY = y + 8;
+			int buttonWidth = this.contentWidth - 20;
+			int buttonHeight = 18;
+			KapyTheme.roundedRect(graphics, buttonX, buttonY, buttonWidth, buttonHeight, 4,
+					hover > 0.1F ? 0xFF232329 : 0xFF1A1A1F);
+			graphics.drawCenteredString(this.font, button.name(), buttonX + buttonWidth / 2, buttonY + 5,
+					hover > 0.1F ? KapyTheme.TEXT : KapyTheme.TEXT_MUTED);
 		}
 	}
 
@@ -502,6 +512,10 @@ public class KapyScreen extends Screen {
 				}
 				if (setting instanceof TextSetting text) {
 					this.editingText = text;
+					return true;
+				}
+				if (setting instanceof ButtonSetting button) {
+					button.run();
 					return true;
 				}
 			}

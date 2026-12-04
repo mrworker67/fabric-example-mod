@@ -55,8 +55,17 @@ if (kapyStoredFingerprint.isEmpty() || kapyStoredFingerprint != kapyFingerprint)
 		while (parts.size() < 3) {
 			parts << '0'
 		}
-		parts[2] = ((parts[2] as int) + 1).toString()
-		kapyVersionValue = parts.join('.')
+		int kapyMajor = parts[0] as int
+		int kapyMinor = parts[1] as int
+		int kapyPatch = parts[2] as int
+		// Ten patches per minor line: 1.1.10 rolls over to 1.2.0, then 1.3.0.
+		if (kapyPatch >= 10) {
+			kapyMinor += 1
+			kapyPatch = 0
+		} else {
+			kapyPatch += 1
+		}
+		kapyVersionValue = "${kapyMajor}.${kapyMinor}.${kapyPatch}"
 		println "[Kapy Client] Changes detected - version bumped to ${kapyVersionValue}"
 	}
 

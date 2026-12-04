@@ -25,11 +25,13 @@ The current modules live in the **Visuals** and **DonutSMP** categories and star
 | Freelook | Looks around with a smooth camera that ignores block collision, shows your body and hides the first-person hand | Camera distance, Look smoothing, Look sensitivity |
 | Storage ESP | Outlines storage blocks through walls with optional crosshair tracers | Outline colour, Outline thickness, Tracers, Tracer thickness, Scan range, Chest, Trapped chest, Ender chest, Shulker box, Barrel, Piston, Sticky piston, Mob spawner, Hopper |
 | Player ESP | Outlines other players through walls with optional crosshair tracers | Outline colour, Outline thickness, Tracers, Tracer thickness |
-| AntiVanish | Detects hidden or vanished players through player-list, entity, waypoint, team and interaction leaks, then plays an elder guardian alert with the configured head | Face name, Detect range, Guardian jumpscare, Alert sound, Chat alert, Show boxes, Tracers, Box colour |
+| AntiVanish | Detects hidden or vanished players through player-list, entity, waypoint, team and interaction leaks, then plays an elder guardian alert with the configured head | Face name, Alert test, Detect range, Guardian jumpscare, Alert sound, Chat alert, Show boxes, Tracers, Box colour |
 
 Every colour setting opens a full saturation/brightness picker with a hue bar, a live hex readout and twelve quick presets. Text settings can be edited by clicking the field; press Enter or Esc to finish.
 
 AntiVanish only watches the client's own packets, so it works on any server. It combines several weak signals instead of trusting one: player-info entries that are explicitly unlisted, team entries for unknown names, locator-bar waypoints for unlisted players, player entities that are not in the tab list, entity packets for IDs that do not exist, and container animations with no visible player nearby. Hidden players must stay hidden for a moment, move or interact, and be inside the configured range before an alert fires, which keeps NPCs and normal logouts quiet.
+
+**Alert test** closes the interface and plays the full guardian alert immediately, including the sound and the configured face, so the animation can be checked without waiting for a vanish.
 
 ## Controls
 
@@ -50,8 +52,10 @@ Modules and their settings are saved to `config/kapy.json` and loaded when the g
 Every time the files that go into the mod jar change, the patch version is bumped automatically:
 
 ```
-1.0.0 -> 1.0.1 -> 1.0.2 -> ...
+1.1.0 -> ... -> 1.1.10 -> 1.2.0 -> ... -> 1.2.10 -> 1.3.0 -> ...
 ```
+
+Each minor line allows ten patches; the next change after `x.y.10` starts `x.(y+1).0`.
 
 - `version.json` stores the current version and a fingerprint of the sources.
 - `gradle.properties` is kept in sync by the build.

@@ -2,8 +2,10 @@ package com.kapy.client.module.modules;
 
 import com.kapy.client.antivanish.GuardianAlert;
 import com.kapy.client.gui.KapyCategory;
+import com.kapy.client.gui.KapyScreen;
 import com.kapy.client.module.KapyModule;
 import com.kapy.client.module.setting.BooleanSetting;
+import com.kapy.client.module.setting.ButtonSetting;
 import com.kapy.client.module.setting.ColorSetting;
 import com.kapy.client.module.setting.NumberSetting;
 import com.kapy.client.module.setting.TextSetting;
@@ -59,6 +61,7 @@ public class AntiVanishModule extends KapyModule {
 	private static final int ALERT_SCORE = 45;
 
 	public final TextSetting faceName = this.register(new TextSetting("face_name", "Face name", "", 16));
+	public final ButtonSetting alertTest = this.register(new ButtonSetting("alert_test", "Alert test", this::testAlert));
 	public final NumberSetting range = this.register(new NumberSetting("range", "Detect range", 64.0, 8.0, 128.0, 8.0));
 	public final BooleanSetting jumpscare = this.register(new BooleanSetting("jumpscare", "Guardian jumpscare", true));
 	public final BooleanSetting alertSound = this.register(new BooleanSetting("alert_sound", "Alert sound", true));
@@ -402,6 +405,24 @@ public class AntiVanishModule extends KapyModule {
 		trace.waypointDistance = Math.sqrt(distanceSquared);
 		trace.activity = true;
 		trace.score = Math.min(100, trace.score + 60);
+	}
+
+	/**
+	 * Preview button: closes the interface and runs the full alert the same way a
+	 * real detection would, regardless of the module's enabled state or settings.
+	 */
+	private void testAlert() {
+		Minecraft minecraft = Minecraft.getInstance();
+		String face = this.faceName.value().trim();
+		if (face.isEmpty() && minecraft.player != null) {
+			face = minecraft.player.getName().getString();
+		}
+
+		if (minecraft.screen instanceof KapyScreen) {
+			minecraft.setScreen(null);
+		}
+
+		GuardianAlert.show(face, face, true);
 	}
 
 	public List<AABB> boxes() {
