@@ -5,7 +5,8 @@ import com.kapy.client.module.Modules;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
-import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockEventPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
@@ -71,9 +72,14 @@ public class ClientPacketListenerMixin {
 		Modules.ANTI_VANISH.onPassengers(packet);
 	}
 
-	@Inject(method = "handleBlockEntityData", at = @At("TAIL"))
-	private void kapy$blockEntityData(ClientboundBlockEntityDataPacket packet, CallbackInfo callback) {
-		Modules.ANTI_VANISH.onBlockEntityData(packet);
+	@Inject(method = "handleBlockEvent", at = @At("TAIL"))
+	private void kapy$blockEvent(ClientboundBlockEventPacket packet, CallbackInfo callback) {
+		Modules.ANTI_VANISH.onBlockEvent(packet);
+	}
+
+	@Inject(method = "handleBlockUpdate", at = @At("TAIL"))
+	private void kapy$blockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo callback) {
+		Modules.ANTI_VANISH.onBlockUpdate(packet);
 	}
 
 	@Inject(method = "handleSetPlayerTeamPacket", at = @At("TAIL"))

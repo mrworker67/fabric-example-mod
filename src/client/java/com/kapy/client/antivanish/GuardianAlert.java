@@ -1,5 +1,7 @@
 package com.kapy.client.antivanish;
 
+import com.kapy.Kapy;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -46,6 +48,15 @@ public final class GuardianAlert {
 			return;
 		}
 
+		try {
+			renderFrame(graphics);
+		} catch (RuntimeException exception) {
+			active = false;
+			Kapy.LOGGER.warn("Guardian alert rendering failed; stopping the animation", exception);
+		}
+	}
+
+	private static void renderFrame(GuiGraphics graphics) {
 		long now = System.currentTimeMillis();
 		float progress = (now - startedAt) / (float) DURATION_MS;
 		if (progress >= 1.0F) {

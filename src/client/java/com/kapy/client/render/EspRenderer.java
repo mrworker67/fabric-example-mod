@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -20,11 +21,22 @@ import java.util.List;
  */
 public final class EspRenderer {
 	private static boolean failed;
+	private static ClientLevel lastLevel;
 
 	private EspRenderer() {
 	}
 
 	public static void render(WorldRenderContext context) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.level == null || minecraft.player == null) {
+			return;
+		}
+
+		// A transient error during a world change should not disable ESP forever.
+		if (minecraft.level != lastLevel) {
+			lastLevel = minecraft.level;
+			failed = false;
+		}
 		if (failed) {
 			return;
 		}
@@ -36,10 +48,6 @@ public final class EspRenderer {
 			return;
 		}
 
-		Minecraft minecraft = Minecraft.getInstance();
-		if (minecraft.level == null || minecraft.player == null) {
-			return;
-		}
 		if (!(context.consumers() instanceof MultiBufferSource.BufferSource buffers)) {
 			return;
 		}

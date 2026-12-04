@@ -11,6 +11,7 @@ import com.mojang.datafixers.util.Either;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
@@ -18,7 +19,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
-import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockEventPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
@@ -29,7 +31,11 @@ import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundTrackedWaypointPacket;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.BarrelBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.waypoints.TrackedWaypoint;
@@ -50,7 +56,6 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AntiVanishModule extends KapyModule {
 	private static final long SETTLE_MS = 3_000L;
 	private static final long EVIDENCE_GRACE_MS = 1_000L;
-	private static final double EVIDENCE_RANGE = 8.0;
 	private static final int ALERT_SCORE = 45;
 
 	public final TextSetting faceName = this.register(new TextSetting("face_name", "Face name", "", 16));
@@ -73,6 +78,7 @@ public class AntiVanishModule extends KapyModule {
 	private volatile List<AABB> boxList = List.of();
 
 	private ClientLevel lastLevel;
+	private ClientPacketListener lastConnection;
 	private long settleUntil;
 	private long lastTickAt;
 	private long lastAnonymousChatAt;
@@ -90,15 +96,32 @@ public class AntiVanishModule extends KapyModule {
 		Minecraft minecraft = Minecraft.getInstance();
 		long now = System.currentTimeMillis();
 
-		if (!this.isEnabled() || minecraft.level == null || minecraft.player == null) {
-			this.reset();
+		if (minecraft.level == null || minecraft.player == null) {
+			this.clearAll();
+			this.lastLevel = null;
+			this.lastConnection = null;
+			this.lastTickAt = 0L;
 			return;
 		}
 
-		if (minecraft.level != this.lastLevel) {
-			this.clearState();
-			this.lastLevel = minecraft.level;
+		// Player info survives a dimension change but not a new connection.
+		ClientPacketListener connection = minecraft.getConnection();
+		if (connection != this.lastConnection) {
+			this.clearAll();
+			this.lastConnection = connection;
 			this.settleUntil = now + SETTLE_MS;
+		}
+
+		if (minecraft.level != this.lastLevel) {
+			this.clearWorldState();
+			this.lastLevel = minecraft.level;
+			this.lastTickAt = 0L;
+		}
+
+		// Keep the module quiet while disabled, but keep tracking player info
+		// in the packet handlers so enabling it mid-session is safe.
+		if (!this.isEnabled()) {
+			this.clearWorldState();
 			return;
 		}
 
@@ -134,10 +157,6 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	public void onPlayerInfoUpdate(ClientboundPlayerInfoUpdatePacket packet) {
-		if (!this.isEnabled()) {
-			return;
-		}
-
 		Set<ClientboundPlayerInfoUpdatePacket.Action> actions = packet.actions();
 		boolean adds = actions.contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER);
 		boolean listedAction = actions.contains(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LISTED);
@@ -167,35 +186,22 @@ public class AntiVanishModule extends KapyModule {
 				name = this.resolveName(id);
 			}
 
-			if (entry.listed()) {
-				this.listedPlayers.add(id);
-				Trace trace = this.traces.get(id);
-				if (trace != null) {
-					trace.score = 0;
-					trace.pos = null;
-					trace.waypointDistance = -1.0;
-					trace.activity = false;
-					trace.moved = 0.0;
-				}
+			if (adds && !listedAction) {
+				// ADD_PLAYER does not contain the listed flag on the wire, so a
+				// player announced that way is a normal listed player.
+				this.markListed(id);
 				continue;
 			}
 
-			this.listedPlayers.remove(id);
-			Trace trace = this.trace(id);
-			if (!name.isEmpty()) {
-				trace.name = name;
+			if (entry.listed()) {
+				this.markListed(id);
+			} else {
+				this.markHidden(id, name, now);
 			}
-			trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
-			trace.lastEvidenceAt = now;
-			trace.score = Math.min(100, trace.score + 55);
 		}
 	}
 
 	public void onPlayerInfoRemove(ClientboundPlayerInfoRemovePacket packet) {
-		if (!this.isEnabled()) {
-			return;
-		}
-
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.player == null || minecraft.getConnection() == null) {
 			return;
@@ -248,45 +254,65 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	public void onSetEntityData(ClientboundSetEntityDataPacket packet) {
-		this.noteEntity(packet.id(), 1);
+		// Metadata also updates for NPCs, so it is evidence of traffic, not activity.
+		this.noteEntity(packet.id(), 1, false);
 	}
 
 	public void onSetEquipment(ClientboundSetEquipmentPacket packet) {
-		this.noteEntity(packet.getEntity(), 2);
+		this.noteEntity(packet.getEntity(), 2, false);
 	}
 
 	public void onAnimate(ClientboundAnimatePacket packet) {
-		this.noteEntity(packet.getId(), 3);
+		this.noteEntity(packet.getId(), 3, true);
 	}
 
 	public void onSoundEntity(ClientboundSoundEntityPacket packet) {
-		this.noteEntity(packet.getId(), 4);
+		this.noteEntity(packet.getId(), 4, true);
 	}
 
 	public void onPassengers(ClientboundSetPassengersPacket packet) {
-		this.noteEntity(packet.getVehicle(), 3);
+		this.noteEntity(packet.getVehicle(), 3, true);
 		for (int passenger : packet.getPassengers()) {
-			this.noteEntity(passenger, 3);
+			this.noteEntity(passenger, 3, true);
 		}
 	}
 
-	public void onBlockEntityData(ClientboundBlockEntityDataPacket packet) {
+	public void onBlockEvent(ClientboundBlockEventPacket packet) {
+		if (!this.isEnabled() || packet.getB0() != 1 || packet.getB1() <= 0) {
+			// Chest, barrel and shulker lids use event 1 with the new open count.
+			// A count of 0 is a close event, which says nothing about who was there.
+			return;
+		}
+
+		Block block = packet.getBlock();
+		if (block != Blocks.CHEST && block != Blocks.TRAPPED_CHEST && block != Blocks.BARREL
+				&& !(block instanceof ShulkerBoxBlock)) {
+			return;
+		}
+
+		this.handleContainerOpen(packet.getPos());
+	}
+
+	public void onBlockUpdate(ClientboundBlockUpdatePacket packet) {
 		if (!this.isEnabled()) {
 			return;
 		}
 
-		BlockEntityType<?> type = packet.getType();
-		if (type != BlockEntityType.CHEST && type != BlockEntityType.TRAPPED_CHEST
-				&& type != BlockEntityType.BARREL && type != BlockEntityType.SHULKER_BOX) {
+		// Barrels animate from their OPEN block state instead of a block event.
+		BlockState state = packet.getBlockState();
+		if (!state.is(Blocks.BARREL) || !state.getValue(BarrelBlock.OPEN)) {
 			return;
 		}
 
+		this.handleContainerOpen(packet.getPos());
+	}
+
+	private void handleContainerOpen(BlockPos pos) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.level == null || minecraft.player == null) {
 			return;
 		}
 
-		BlockPos pos = packet.getPos();
 		double blockX = pos.getX() + 0.5;
 		double blockY = pos.getY() + 0.5;
 		double blockZ = pos.getZ() + 0.5;
@@ -304,27 +330,10 @@ public class AntiVanishModule extends KapyModule {
 			}
 		}
 
-		this.anonymousScore = Math.min(80, this.anonymousScore + 25);
+		// One open event with nobody visible at the container is already strong:
+		// the lid only moves when a real player interacts with it.
+		this.anonymousScore = Math.min(80, this.anonymousScore + 30);
 		this.lastAnonymousAt = now;
-
-		// A hidden entity close to the container is the likely opener.
-		Trace nearest = null;
-		double nearestDistance = EVIDENCE_RANGE * EVIDENCE_RANGE;
-		for (Trace trace : this.traces.values()) {
-			if (trace.pos == null || this.listedPlayers.contains(trace.id)) {
-				continue;
-			}
-			double distance = squaredDistance(trace.pos, blockX, blockY, blockZ);
-			if (distance < nearestDistance) {
-				nearestDistance = distance;
-				nearest = trace;
-			}
-		}
-		if (nearest != null) {
-			nearest.activity = true;
-			nearest.lastEvidenceAt = now;
-			nearest.score = Math.min(100, nearest.score + 15);
-		}
 	}
 
 	public void onPlayerTeam(ClientboundSetPlayerTeamPacket packet) {
@@ -487,7 +496,7 @@ public class AntiVanishModule extends KapyModule {
 			}
 		}
 
-		if (this.anonymousScore >= 40 && now - this.lastAnonymousAt < 4_000L
+		if (this.anonymousScore >= 25 && now - this.lastAnonymousAt < 4_000L
 				&& this.chatAlert.value() && now - this.lastAnonymousChatAt > 25_000L) {
 			this.lastAnonymousChatAt = now;
 			this.message("Invisible activity nearby");
@@ -517,7 +526,7 @@ public class AntiVanishModule extends KapyModule {
 		this.boxList = List.copyOf(boxes);
 	}
 
-	private void noteEntity(int entityId, int weight) {
+	private void noteEntity(int entityId, int weight, boolean activityEvidence) {
 		if (!this.isEnabled()) {
 			return;
 		}
@@ -532,7 +541,9 @@ public class AntiVanishModule extends KapyModule {
 		if (owner != null) {
 			Trace trace = this.traces.get(owner);
 			if (trace != null) {
-				trace.activity = true;
+				if (activityEvidence) {
+					trace.activity = true;
+				}
 				trace.lastEvidenceAt = now;
 				trace.score = Math.min(100, trace.score + weight);
 			}
@@ -619,15 +630,43 @@ public class AntiVanishModule extends KapyModule {
 		Minecraft.getInstance().gui.getChat().addMessage(Component.literal("[Kapy] " + text));
 	}
 
-	private void reset() {
-		this.clearState();
-		this.lastLevel = null;
-		this.lastTickAt = 0L;
+	private void markListed(UUID id) {
+		this.listedPlayers.add(id);
+		Trace trace = this.traces.get(id);
+		if (trace != null) {
+			trace.score = 0;
+			trace.pos = null;
+			trace.waypointDistance = -1.0;
+			trace.activity = false;
+			trace.moved = 0.0;
+			trace.firstEvidenceAt = 0L;
+		}
 	}
 
-	private void clearState() {
-		this.traces.clear();
+	private void markHidden(UUID id, String name, long now) {
+		this.listedPlayers.remove(id);
+		Trace trace = this.trace(id);
+		if (!name.isEmpty()) {
+			trace.name = name;
+		}
+		trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
+		trace.lastEvidenceAt = now;
+		trace.score = Math.min(100, trace.score + 55);
+	}
+
+	private void clearAll() {
+		this.clearWorldState();
 		this.listedPlayers.clear();
+		this.tabReady = false;
+		this.settleUntil = 0L;
+	}
+
+	/**
+	 * Clears everything tied to the current world while keeping the player-info
+	 * set, which stays valid across respawns and dimension changes.
+	 */
+	private void clearWorldState() {
+		this.traces.clear();
 		this.entityOwners.clear();
 		this.removedEntities.clear();
 		this.unknownSince.clear();
@@ -637,8 +676,6 @@ public class AntiVanishModule extends KapyModule {
 		this.anonymousScore = 0;
 		this.lastAnonymousAt = 0L;
 		this.lastAnonymousChatAt = 0L;
-		this.settleUntil = 0L;
-		this.tabReady = false;
 	}
 
 	private static double squaredDistance(Vec3 from, Vec3 to) {

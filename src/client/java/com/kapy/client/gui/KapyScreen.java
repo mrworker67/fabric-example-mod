@@ -336,7 +336,7 @@ public class KapyScreen extends Screen {
 			}
 			int maxWidth = boxWidth - 12;
 			while (this.font.width(value) > maxWidth && value.length() > 1) {
-				value = value.substring(1);
+				value = value.substring(0, value.length() - 1);
 			}
 			graphics.drawString(this.font, value + (editing ? "_" : ""), boxX + 5, boxY + 3,
 					editing ? KapyTheme.TEXT : KapyTheme.TEXT_MUTED, false);
