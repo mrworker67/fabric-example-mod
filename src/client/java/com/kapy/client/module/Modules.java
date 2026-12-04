@@ -1,11 +1,14 @@
 package com.kapy.client.module;
 
+import com.kapy.client.module.modules.AntiVanishModule;
 import com.kapy.client.module.modules.BlockOutlineModule;
 import com.kapy.client.module.modules.CustomGlintModule;
 import com.kapy.client.module.modules.CustomSkyModule;
 import com.kapy.client.module.modules.FreelookModule;
 import com.kapy.client.module.modules.FullbrightModule;
 import com.kapy.client.module.modules.ItemPhysicsModule;
+import com.kapy.client.module.modules.PlayerEspModule;
+import com.kapy.client.module.modules.StorageEspModule;
 import com.kapy.client.module.modules.ViewmodelModule;
 import com.kapy.client.module.modules.ZoomModule;
 
@@ -20,6 +23,9 @@ public final class Modules {
 	public static final ZoomModule ZOOM = new ZoomModule();
 	public static final ViewmodelModule VIEWMODEL = new ViewmodelModule();
 	public static final FreelookModule FREELOOK = new FreelookModule();
+	public static final StorageEspModule STORAGE_ESP = new StorageEspModule();
+	public static final PlayerEspModule PLAYER_ESP = new PlayerEspModule();
+	public static final AntiVanishModule ANTI_VANISH = new AntiVanishModule();
 
 	public static final List<KapyModule> ALL = List.of(
 			CUSTOM_SKY,
@@ -29,7 +35,10 @@ public final class Modules {
 			BLOCK_OUTLINE,
 			ZOOM,
 			VIEWMODEL,
-			FREELOOK
+			FREELOOK,
+			STORAGE_ESP,
+			PLAYER_ESP,
+			ANTI_VANISH
 	);
 
 	private Modules() {

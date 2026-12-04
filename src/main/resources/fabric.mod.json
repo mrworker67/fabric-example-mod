@@ -10,6 +10,7 @@
 	"license": "CC0-1.0",
 	"icon": "assets/kapy/icon.png",
 	"environment": "client",
+	"accessWidener": "kapy.accesswidener",
 	"entrypoints": {
 		"main": [
 			"com.kapy.Kapy"

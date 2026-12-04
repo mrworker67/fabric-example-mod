@@ -4,8 +4,9 @@
 	"compatibilityLevel": "JAVA_21",
 	"client": [
 		"CameraMixin",
-		"EntityRenderDispatcherMixin",
+		"ClientPacketListenerMixin",
 		"EntityTurnMixin",
+		"GuiMixin",
 		"GameRendererMixin",
 		"ItemEntityRendererMixin",
 		"ItemInHandRendererMixin",

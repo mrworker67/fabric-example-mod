@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Camera.class)
 public abstract class CameraMixin {
@@ -22,6 +23,19 @@ public abstract class CameraMixin {
 
 	@Shadow
 	protected abstract void setPosition(double x, double y, double z);
+
+	/**
+	 * Vanilla only submits the local player while the camera is detached, and the
+	 * first-person hand is drawn from the camera type, not this flag. Pretending
+	 * to be detached once the freelook camera is actually behind the player makes
+	 * the body render without switching the game out of first person.
+	 */
+	@Inject(method = "isDetached", at = @At("HEAD"), cancellable = true)
+	private void kapy$freelookDetached(CallbackInfoReturnable<Boolean> info) {
+		if (Modules.FREELOOK.cameraDistance() > 0.45F) {
+			info.setReturnValue(true);
+		}
+	}
 
 	@Inject(method = "setup", at = @At("TAIL"))
 	private void kapy$freelook(Level level, Entity entity, boolean thirdPerson, boolean detached, float partialTick, CallbackInfo info) {

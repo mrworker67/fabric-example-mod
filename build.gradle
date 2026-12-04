@@ -9,6 +9,7 @@ repositories {
 
 loom {
 	splitEnvironmentSourceSets()
+	accessWidenerPath = file("src/main/resources/kapy.accesswidener")
 
 	mods {
 		"kapy" {

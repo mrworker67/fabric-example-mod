@@ -1,0 +1,673 @@
+package com.kapy.client.module.modules;
+
+import com.kapy.client.antivanish.GuardianAlert;
+import com.kapy.client.gui.KapyCategory;
+import com.kapy.client.module.KapyModule;
+import com.kapy.client.module.setting.BooleanSetting;
+import com.kapy.client.module.setting.ColorSetting;
+import com.kapy.client.module.setting.NumberSetting;
+import com.kapy.client.module.setting.TextSetting;
+import com.mojang.datafixers.util.Either;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundTrackedWaypointPacket;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.waypoints.TrackedWaypoint;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Finds players who are hidden by a vanish plugin but still leak through the
+ * player list, entity tracking, waypoints, team entries or nearby interactions.
+ */
+public class AntiVanishModule extends KapyModule {
+	private static final long SETTLE_MS = 3_000L;
+	private static final long EVIDENCE_GRACE_MS = 1_000L;
+	private static final double EVIDENCE_RANGE = 8.0;
+	private static final int ALERT_SCORE = 45;
+
+	public final TextSetting faceName = this.register(new TextSetting("face_name", "Face name", "", 16));
+	public final NumberSetting range = this.register(new NumberSetting("range", "Detect range", 64.0, 8.0, 128.0, 8.0));
+	public final BooleanSetting jumpscare = this.register(new BooleanSetting("jumpscare", "Guardian jumpscare", true));
+	public final BooleanSetting alertSound = this.register(new BooleanSetting("alert_sound", "Alert sound", true));
+	public final BooleanSetting chatAlert = this.register(new BooleanSetting("chat_alert", "Chat alert", true));
+	public final BooleanSetting showBoxes = this.register(new BooleanSetting("show_boxes", "Show boxes", true));
+	public final BooleanSetting tracers = this.register(new BooleanSetting("tracers", "Tracers", true));
+	public final ColorSetting color = this.register(new ColorSetting("color", "Box colour", 0xFFFF3B3B));
+
+	private final Map<UUID, Trace> traces = new ConcurrentHashMap<>();
+	private final Set<UUID> listedPlayers = ConcurrentHashMap.newKeySet();
+	private final Map<Integer, UUID> entityOwners = new ConcurrentHashMap<>();
+	private final Map<Integer, Long> removedEntities = new ConcurrentHashMap<>();
+	private final Map<Integer, Long> unknownSince = new ConcurrentHashMap<>();
+	private final Map<Integer, Integer> unknownCount = new ConcurrentHashMap<>();
+	private final Map<String, Long> orphanTeams = new ConcurrentHashMap<>();
+
+	private volatile List<AABB> boxList = List.of();
+
+	private ClientLevel lastLevel;
+	private long settleUntil;
+	private long lastTickAt;
+	private long lastAnonymousChatAt;
+	private long lastAnonymousAt;
+	private int anonymousScore;
+	private boolean tabReady;
+
+	public AntiVanishModule() {
+		super(KapyCategory.DONUTSMP, "anti_vanish", "AntiVanish",
+				"Alerts you when a vanished or tab-hidden player is near you.");
+	}
+
+	@Override
+	public void tick() {
+		Minecraft minecraft = Minecraft.getInstance();
+		long now = System.currentTimeMillis();
+
+		if (!this.isEnabled() || minecraft.level == null || minecraft.player == null) {
+			this.reset();
+			return;
+		}
+
+		if (minecraft.level != this.lastLevel) {
+			this.clearState();
+			this.lastLevel = minecraft.level;
+			this.settleUntil = now + SETTLE_MS;
+			return;
+		}
+
+		if (!this.tabReady || now < this.settleUntil) {
+			return;
+		}
+
+		long delta = this.lastTickAt == 0L ? 0L : Math.min(1000L, now - this.lastTickAt);
+		this.lastTickAt = now;
+		int decay = (int) Math.max(1L, delta / 500L);
+
+		for (Iterator<Trace> iterator = this.traces.values().iterator(); iterator.hasNext(); ) {
+			Trace trace = iterator.next();
+			trace.score = Math.max(0, trace.score - decay);
+			if (trace.pos != null && now - trace.lastEvidenceAt > 4_000L) {
+				trace.pos = null;
+			}
+			if (trace.waypointDistance >= 0.0 && now - trace.waypointAt > 3_000L) {
+				trace.waypointDistance = -1.0;
+			}
+			if (trace.score == 0 && trace.pos == null && trace.waypointDistance < 0.0
+					&& now - trace.firstEvidenceAt > 60_000L) {
+				iterator.remove();
+			}
+		}
+
+		this.anonymousScore = Math.max(0, this.anonymousScore - decay * 3);
+		this.prune(now);
+
+		this.reconcileVisiblePlayers(minecraft, now);
+		this.evaluateAlerts(minecraft, now);
+		this.rebuildBoxes(minecraft);
+	}
+
+	public void onPlayerInfoUpdate(ClientboundPlayerInfoUpdatePacket packet) {
+		if (!this.isEnabled()) {
+			return;
+		}
+
+		Set<ClientboundPlayerInfoUpdatePacket.Action> actions = packet.actions();
+		boolean adds = actions.contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER);
+		boolean listedAction = actions.contains(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LISTED);
+		if (!adds && !listedAction) {
+			return;
+		}
+
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.player == null) {
+			return;
+		}
+
+		this.tabReady = true;
+		long now = System.currentTimeMillis();
+
+		for (ClientboundPlayerInfoUpdatePacket.Entry entry : packet.entries()) {
+			UUID id = entry.profileId();
+			if (this.isSelf(id)) {
+				continue;
+			}
+
+			String name = "";
+			if (adds && entry.profile() != null) {
+				name = entry.profile().name();
+			}
+			if (name.isEmpty()) {
+				name = this.resolveName(id);
+			}
+
+			if (entry.listed()) {
+				this.listedPlayers.add(id);
+				Trace trace = this.traces.get(id);
+				if (trace != null) {
+					trace.score = 0;
+					trace.pos = null;
+					trace.waypointDistance = -1.0;
+					trace.activity = false;
+					trace.moved = 0.0;
+				}
+				continue;
+			}
+
+			this.listedPlayers.remove(id);
+			Trace trace = this.trace(id);
+			if (!name.isEmpty()) {
+				trace.name = name;
+			}
+			trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
+			trace.lastEvidenceAt = now;
+			trace.score = Math.min(100, trace.score + 55);
+		}
+	}
+
+	public void onPlayerInfoRemove(ClientboundPlayerInfoRemovePacket packet) {
+		if (!this.isEnabled()) {
+			return;
+		}
+
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.player == null || minecraft.getConnection() == null) {
+			return;
+		}
+
+		for (UUID id : packet.profileIds()) {
+			if (this.isSelf(id)) {
+				continue;
+			}
+			this.listedPlayers.remove(id);
+		}
+	}
+
+	public void onAddEntity(ClientboundAddEntityPacket packet) {
+		if (!this.isEnabled() || packet.getType() != EntityType.PLAYER) {
+			return;
+		}
+
+		UUID id = packet.getUUID();
+		if (this.isSelf(id)) {
+			return;
+		}
+
+		this.entityOwners.put(packet.getId(), id);
+		Trace trace = this.trace(id);
+		trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? System.currentTimeMillis() : trace.firstEvidenceAt;
+		trace.lastEvidenceAt = System.currentTimeMillis();
+		trace.pos = new Vec3(packet.getX(), packet.getY(), packet.getZ());
+	}
+
+	public void onRemoveEntities(ClientboundRemoveEntitiesPacket packet) {
+		if (!this.isEnabled()) {
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		for (int entityId : packet.getEntityIds()) {
+			this.removedEntities.put(entityId, now);
+			this.unknownSince.remove(entityId);
+			this.unknownCount.remove(entityId);
+
+			UUID owner = this.entityOwners.remove(entityId);
+			if (owner != null) {
+				Trace trace = this.traces.get(owner);
+				if (trace != null) {
+					trace.pos = null;
+				}
+			}
+		}
+	}
+
+	public void onSetEntityData(ClientboundSetEntityDataPacket packet) {
+		this.noteEntity(packet.id(), 1);
+	}
+
+	public void onSetEquipment(ClientboundSetEquipmentPacket packet) {
+		this.noteEntity(packet.getEntity(), 2);
+	}
+
+	public void onAnimate(ClientboundAnimatePacket packet) {
+		this.noteEntity(packet.getId(), 3);
+	}
+
+	public void onSoundEntity(ClientboundSoundEntityPacket packet) {
+		this.noteEntity(packet.getId(), 4);
+	}
+
+	public void onPassengers(ClientboundSetPassengersPacket packet) {
+		this.noteEntity(packet.getVehicle(), 3);
+		for (int passenger : packet.getPassengers()) {
+			this.noteEntity(passenger, 3);
+		}
+	}
+
+	public void onBlockEntityData(ClientboundBlockEntityDataPacket packet) {
+		if (!this.isEnabled()) {
+			return;
+		}
+
+		BlockEntityType<?> type = packet.getType();
+		if (type != BlockEntityType.CHEST && type != BlockEntityType.TRAPPED_CHEST
+				&& type != BlockEntityType.BARREL && type != BlockEntityType.SHULKER_BOX) {
+			return;
+		}
+
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.level == null || minecraft.player == null) {
+			return;
+		}
+
+		BlockPos pos = packet.getPos();
+		double blockX = pos.getX() + 0.5;
+		double blockY = pos.getY() + 0.5;
+		double blockZ = pos.getZ() + 0.5;
+		long now = System.currentTimeMillis();
+
+		double range = this.range.value();
+		if (squaredDistance(minecraft.player.position(), blockX, blockY, blockZ) > range * range) {
+			return;
+		}
+
+		// A visible player standing at the container explains the animation.
+		for (AbstractClientPlayer player : minecraft.level.players()) {
+			if (player.distanceToSqr(blockX, blockY, blockZ) < 36.0) {
+				return;
+			}
+		}
+
+		this.anonymousScore = Math.min(80, this.anonymousScore + 25);
+		this.lastAnonymousAt = now;
+
+		// A hidden entity close to the container is the likely opener.
+		Trace nearest = null;
+		double nearestDistance = EVIDENCE_RANGE * EVIDENCE_RANGE;
+		for (Trace trace : this.traces.values()) {
+			if (trace.pos == null || this.listedPlayers.contains(trace.id)) {
+				continue;
+			}
+			double distance = squaredDistance(trace.pos, blockX, blockY, blockZ);
+			if (distance < nearestDistance) {
+				nearestDistance = distance;
+				nearest = trace;
+			}
+		}
+		if (nearest != null) {
+			nearest.activity = true;
+			nearest.lastEvidenceAt = now;
+			nearest.score = Math.min(100, nearest.score + 15);
+		}
+	}
+
+	public void onPlayerTeam(ClientboundSetPlayerTeamPacket packet) {
+		if (!this.isEnabled() || !this.tabReady || packet.getPlayers().isEmpty()) {
+			return;
+		}
+
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.player == null) {
+			return;
+		}
+
+		String selfName = minecraft.player.getGameProfile().name();
+		long now = System.currentTimeMillis();
+		for (String name : packet.getPlayers()) {
+			if (name.isEmpty() || name.startsWith("\u00a7") || name.equalsIgnoreCase(selfName)) {
+				continue;
+			}
+			if (!this.isNameListed(name)) {
+				this.orphanTeams.put(name, now);
+				Trace match = this.traceByName(name);
+				if (match != null && !this.listedPlayers.contains(match.id)) {
+					match.score = Math.min(100, match.score + 20);
+				}
+			}
+		}
+	}
+
+	public void onWaypoint(ClientboundTrackedWaypointPacket packet) {
+		if (!this.isEnabled()) {
+			return;
+		}
+
+		TrackedWaypoint waypoint = packet.waypoint();
+		Either<UUID, String> id = waypoint.id();
+		UUID uuid = id.left().orElse(null);
+		if (uuid == null || this.isSelf(uuid)) {
+			return;
+		}
+
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.player == null || this.listedPlayers.contains(uuid)) {
+			return;
+		}
+
+		double distanceSquared;
+		try {
+			distanceSquared = waypoint.distanceSquared(minecraft.player);
+		} catch (RuntimeException exception) {
+			return;
+		}
+
+		if (!(distanceSquared > 0.01) || distanceSquared > 1.0E9 || Double.isNaN(distanceSquared)) {
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		Trace trace = this.trace(uuid);
+		String name = this.resolveName(uuid);
+		if (!name.isEmpty()) {
+			trace.name = name;
+		}
+		trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
+		trace.lastEvidenceAt = now;
+		trace.waypointAt = now;
+		trace.waypointDistance = Math.sqrt(distanceSquared);
+		trace.activity = true;
+		trace.score = Math.min(100, trace.score + 60);
+	}
+
+	public List<AABB> boxes() {
+		return this.boxList;
+	}
+
+	public int color() {
+		return this.color.value();
+	}
+
+	public boolean tracers() {
+		return this.tracers.value();
+	}
+
+	private void reconcileVisiblePlayers(Minecraft minecraft, long now) {
+		ClientLevel level = minecraft.level;
+		if (level == null || minecraft.player == null) {
+			return;
+		}
+
+		for (AbstractClientPlayer player : level.players()) {
+			if (player == minecraft.player) {
+				continue;
+			}
+
+			UUID id = player.getUUID();
+			if (this.listedPlayers.contains(id)) {
+				continue;
+			}
+
+			Trace trace = this.trace(id);
+			String name = player.getName().getString();
+			if (!name.isEmpty()) {
+				trace.name = name;
+			}
+
+			Vec3 position = player.position();
+			trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
+			if (trace.pos != null) {
+				double moved = Math.sqrt(squaredDistance(trace.pos, position));
+				trace.moved += moved;
+				if (trace.moved > 0.5) {
+					trace.activity = true;
+				}
+			}
+			trace.pos = position;
+			trace.lastEvidenceAt = now;
+
+			if (now - trace.firstEvidenceAt >= 750L) {
+				trace.score = Math.min(100, trace.score + 5);
+			}
+		}
+	}
+
+	private void evaluateAlerts(Minecraft minecraft, long now) {
+		LocalPlayer self = minecraft.player;
+		if (self == null) {
+			return;
+		}
+
+		double range = this.range.value();
+		for (Trace trace : this.traces.values()) {
+			if (this.listedPlayers.contains(trace.id) || trace.score < ALERT_SCORE || !trace.activity) {
+				continue;
+			}
+			if (now - trace.firstEvidenceAt < EVIDENCE_GRACE_MS) {
+				continue;
+			}
+
+			double distance = -1.0;
+			if (trace.pos != null) {
+				distance = Math.sqrt(squaredDistance(self.position(), trace.pos));
+			} else if (trace.waypointDistance >= 0.0) {
+				distance = trace.waypointDistance;
+			}
+
+			if (distance < 0.0 || distance > range) {
+				continue;
+			}
+
+			String name = trace.name.isEmpty() ? "unknown" : trace.name;
+			if (this.chatAlert.value() && now - trace.lastChatAt > 15_000L) {
+				trace.lastChatAt = now;
+				this.message("Vanish detected: " + name + " (" + Math.round(distance) + "m)");
+			}
+
+			if (this.jumpscare.value() && now - trace.lastAlertAt > 15_000L) {
+				String face = this.faceName.value().isEmpty() ? name : this.faceName.value();
+				if (GuardianAlert.show(name, face, this.alertSound.value())) {
+					trace.lastAlertAt = now;
+				}
+			}
+		}
+
+		if (this.anonymousScore >= 40 && now - this.lastAnonymousAt < 4_000L
+				&& this.chatAlert.value() && now - this.lastAnonymousChatAt > 25_000L) {
+			this.lastAnonymousChatAt = now;
+			this.message("Invisible activity nearby");
+		}
+	}
+
+	private void rebuildBoxes(Minecraft minecraft) {
+		if (!this.showBoxes.value() || minecraft.player == null) {
+			this.boxList = List.of();
+			return;
+		}
+
+		double range = this.range.value();
+		List<AABB> boxes = new ArrayList<>();
+		for (Trace trace : this.traces.values()) {
+			if (this.listedPlayers.contains(trace.id) || trace.pos == null || !trace.activity
+					|| trace.score < ALERT_SCORE) {
+				continue;
+			}
+			if (Math.sqrt(squaredDistance(minecraft.player.position(), trace.pos)) > range) {
+				continue;
+			}
+			boxes.add(new AABB(
+					trace.pos.x - 0.35, trace.pos.y, trace.pos.z - 0.35,
+					trace.pos.x + 0.35, trace.pos.y + 1.8, trace.pos.z + 0.35));
+		}
+		this.boxList = List.copyOf(boxes);
+	}
+
+	private void noteEntity(int entityId, int weight) {
+		if (!this.isEnabled()) {
+			return;
+		}
+
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.player == null || entityId == minecraft.player.getId()) {
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		UUID owner = this.entityOwners.get(entityId);
+		if (owner != null) {
+			Trace trace = this.traces.get(owner);
+			if (trace != null) {
+				trace.activity = true;
+				trace.lastEvidenceAt = now;
+				trace.score = Math.min(100, trace.score + weight);
+			}
+			return;
+		}
+
+		if (minecraft.level != null && minecraft.level.getEntity(entityId) != null) {
+			return;
+		}
+
+		Long removedAt = this.removedEntities.get(entityId);
+		if (removedAt != null && now - removedAt < 2_000L) {
+			return;
+		}
+
+		long first = this.unknownSince.computeIfAbsent(entityId, key -> now);
+		int count = this.unknownCount.merge(entityId, 1, Integer::sum);
+		if (now - first >= 350L && count >= 3) {
+			this.anonymousScore = Math.min(60, this.anonymousScore + weight);
+			this.lastAnonymousAt = now;
+		}
+	}
+
+	private void prune(long now) {
+		if (this.removedEntities.size() > 256) {
+			this.removedEntities.entrySet().removeIf(entry -> now - entry.getValue() > 5_000L);
+		}
+		if (this.orphanTeams.size() > 128) {
+			this.orphanTeams.entrySet().removeIf(entry -> now - entry.getValue() > 30_000L);
+		}
+		for (Trace trace : this.traces.values()) {
+			if (!trace.activity && trace.pos == null && trace.waypointDistance < 0.0
+					&& now - trace.firstEvidenceAt > 120_000L) {
+				this.traces.remove(trace.id);
+			}
+		}
+	}
+
+	private Trace trace(UUID id) {
+		return this.traces.computeIfAbsent(id, Trace::new);
+	}
+
+	private Trace traceByName(String name) {
+		for (Trace trace : this.traces.values()) {
+			if (!trace.name.isEmpty() && trace.name.equalsIgnoreCase(name)) {
+				return trace;
+			}
+		}
+		return null;
+	}
+
+	private String resolveName(UUID id) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.getConnection() != null) {
+			PlayerInfo info = minecraft.getConnection().getPlayerInfo(id);
+			if (info != null) {
+				return info.getProfile().name();
+			}
+		}
+		Trace trace = this.traces.get(id);
+		return trace == null ? "" : trace.name;
+	}
+
+	private boolean isNameListed(String name) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.getConnection() == null) {
+			return false;
+		}
+		for (UUID id : this.listedPlayers) {
+			PlayerInfo info = minecraft.getConnection().getPlayerInfo(id);
+			if (info != null && info.getProfile().name().equalsIgnoreCase(name)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean isSelf(UUID id) {
+		Minecraft minecraft = Minecraft.getInstance();
+		return minecraft.player != null && id.equals(minecraft.player.getUUID());
+	}
+
+	private void message(String text) {
+		Minecraft.getInstance().gui.getChat().addMessage(Component.literal("[Kapy] " + text));
+	}
+
+	private void reset() {
+		this.clearState();
+		this.lastLevel = null;
+		this.lastTickAt = 0L;
+	}
+
+	private void clearState() {
+		this.traces.clear();
+		this.listedPlayers.clear();
+		this.entityOwners.clear();
+		this.removedEntities.clear();
+		this.unknownSince.clear();
+		this.unknownCount.clear();
+		this.orphanTeams.clear();
+		this.boxList = List.of();
+		this.anonymousScore = 0;
+		this.lastAnonymousAt = 0L;
+		this.lastAnonymousChatAt = 0L;
+		this.settleUntil = 0L;
+		this.tabReady = false;
+	}
+
+	private static double squaredDistance(Vec3 from, Vec3 to) {
+		return squaredDistance(from, to.x, to.y, to.z);
+	}
+
+	private static double squaredDistance(Vec3 from, double x, double y, double z) {
+		double dx = from.x - x;
+		double dy = from.y - y;
+		double dz = from.z - z;
+		return dx * dx + dy * dy + dz * dz;
+	}
+
+	private static final class Trace {
+		private final UUID id;
+		private String name = "";
+		private Vec3 pos;
+		private double waypointDistance = -1.0;
+		private long waypointAt;
+		private long firstEvidenceAt;
+		private long lastEvidenceAt;
+		private long lastAlertAt;
+		private long lastChatAt;
+		private double moved;
+		private int score;
+		private boolean activity;
+
+		private Trace(UUID id) {
+			this.id = id;
+		}
+	}
+}

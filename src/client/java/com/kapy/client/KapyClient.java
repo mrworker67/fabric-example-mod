@@ -5,6 +5,7 @@ import com.kapy.client.gui.KapyScreen;
 import com.kapy.client.module.ModuleManager;
 import com.kapy.client.module.Modules;
 import com.kapy.client.render.AuroraSkyRenderer;
+import com.kapy.client.render.EspRenderer;
 import com.mojang.blaze3d.platform.InputConstants;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -56,6 +57,7 @@ public class KapyClient implements ClientModInitializer {
 		});
 
 		WorldRenderEvents.BEFORE_ENTITIES.register(AuroraSkyRenderer::render);
+		WorldRenderEvents.END_MAIN.register(EspRenderer::render);
 
 		Kapy.LOGGER.info("{} ready - press Right Shift to open the interface", Kapy.NAME);
 	}

@@ -11,7 +11,7 @@ A clean, black-themed client for **Minecraft Java Edition 1.21.11** on **Fabric*
 
 ## Modules
 
-The current modules live in the **Visuals** category and start disabled. **Combat**, **DonutSMP**, **Misc** and **Basefinding** are included as empty categories ready for future modules. Click a module row to open its settings, or click the toggle on the right of the row to enable it.
+The current modules live in the **Visuals** and **DonutSMP** categories and start disabled. **Combat**, **DonutSMP**, **Misc** and **Basefinding** are included as empty categories ready for future modules. Click a module row to open its settings, or click the toggle on the right of the row to enable it.
 
 | Module | What it does | Settings |
 | --- | --- | --- |
@@ -22,9 +22,14 @@ The current modules live in the **Visuals** category and start disabled. **Comba
 | Block Outline | Recolours, resizes and pulses the block outline | Outline colour, Outline width, Outline opacity, Pulse |
 | Zoom | Hold the zoom key for a smooth, closer look | Zoom amount, Smoothness |
 | Viewmodel | Moves and scales the first-person hands | Horizontal offset, Vertical offset, Depth offset, Scale |
-| Freelook | Looks around with a smooth camera that ignores block collision and hides your body while active | Camera distance, Look smoothing, Look sensitivity |
+| Freelook | Looks around with a smooth camera that ignores block collision, shows your body and hides the first-person hand | Camera distance, Look smoothing, Look sensitivity |
+| Storage ESP | Outlines storage blocks through walls with optional crosshair tracers | Outline colour, Outline thickness, Tracers, Tracer thickness, Scan range, Chest, Trapped chest, Ender chest, Shulker box, Barrel, Piston, Sticky piston, Mob spawner, Hopper |
+| Player ESP | Outlines other players through walls with optional crosshair tracers | Outline colour, Outline thickness, Tracers, Tracer thickness |
+| AntiVanish | Detects hidden or vanished players through player-list, entity, waypoint, team and interaction leaks, then plays an elder guardian alert with the configured head | Face name, Detect range, Guardian jumpscare, Alert sound, Chat alert, Show boxes, Tracers, Box colour |
 
-Every colour setting opens a full saturation/brightness picker with a hue bar, a live hex readout and twelve quick presets.
+Every colour setting opens a full saturation/brightness picker with a hue bar, a live hex readout and twelve quick presets. Text settings can be edited by clicking the field; press Enter or Esc to finish.
+
+AntiVanish only watches the client's own packets, so it works on any server. It combines several weak signals instead of trusting one: player-info entries that are explicitly unlisted, team entries for unknown names, locator-bar waypoints for unlisted players, player entities that are not in the tab list, entity packets for IDs that do not exist, and container animations with no visible player nearby. Hidden players must stay hidden for a moment, move or interact, and be inside the configured range before an alert fires, which keeps NPCs and normal logouts quiet.
 
 ## Controls
 

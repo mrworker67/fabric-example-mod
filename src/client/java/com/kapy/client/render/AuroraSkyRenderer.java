@@ -1,5 +1,6 @@
 package com.kapy.client.render;
 
+import com.kapy.Kapy;
 import com.kapy.client.module.Modules;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -23,11 +24,14 @@ public final class AuroraSkyRenderer {
 	private static final int CANOPY_SEGMENTS = 48;
 	private static final double TAU = Math.PI * 2.0;
 
+	/** Set when the aurora fails once, so a broken frame can never crash the client. */
+	private static volatile boolean disabled;
+
 	private AuroraSkyRenderer() {
 	}
 
 	public static void render(WorldRenderContext context) {
-		if (!Modules.CUSTOM_SKY.auroraActive()) {
+		if (disabled || !Modules.CUSTOM_SKY.auroraActive()) {
 			return;
 		}
 
@@ -63,11 +67,33 @@ public final class AuroraSkyRenderer {
 		double radius = Math.max(58.0, Math.min(142.0, viewDistance * 0.95));
 		float canopyHeight = (float) Math.max(70.0, Math.min(128.0, radius * 0.92));
 
-		context.commandQueue().submitCustomGeometry(matrices, RenderTypes.dragonRays(),
-				(pose, vertices) -> {
-					drawCanopy(pose, vertices, time, intensity, radius, canopyHeight);
-					drawCurtains(pose, vertices, time, intensity, radius);
-				});
+		var queue = context.commandQueue();
+		if (queue == null) {
+			return;
+		}
+
+		// Custom world geometry runs on the render thread: a failure here would take
+		// the whole client down, so degrade to the vanilla sky instead.
+		try {
+			queue.submitCustomGeometry(matrices, RenderTypes.dragonRays(),
+					(pose, vertices) -> {
+						try {
+							drawCanopy(pose, vertices, time, intensity, radius, canopyHeight);
+							drawCurtains(pose, vertices, time, intensity, radius);
+						} catch (RuntimeException exception) {
+							disable(exception);
+						}
+					});
+		} catch (RuntimeException exception) {
+			disable(exception);
+		}
+	}
+
+	private static void disable(RuntimeException exception) {
+		if (!disabled) {
+			disabled = true;
+			Kapy.LOGGER.warn("Aurora rendering failed; falling back to the normal sky", exception);
+		}
 	}
 
 	/**

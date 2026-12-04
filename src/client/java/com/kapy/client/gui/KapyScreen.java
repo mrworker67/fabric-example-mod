@@ -9,14 +9,18 @@ import com.kapy.client.module.setting.ColorSetting;
 import com.kapy.client.module.setting.EnumSetting;
 import com.kapy.client.module.setting.NumberSetting;
 import com.kapy.client.module.setting.Setting;
+import com.kapy.client.module.setting.TextSetting;
 
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.ARGB;
+
+import org.lwjgl.glfw.GLFW;
 
 import java.util.HashMap;
 import java.util.List;
@@ -51,6 +55,7 @@ public class KapyScreen extends Screen {
 	private KapyCategory selected = KapyCategory.VISUALS;
 	private KapyModule openModule;
 	private ColorSetting editingColor;
+	private TextSetting editingText;
 	private NumberSetting draggingNumber;
 	private PickerTarget pickerTarget = PickerTarget.NONE;
 	private float pickerHue;
@@ -311,6 +316,30 @@ public class KapyScreen extends Screen {
 					y + 13, KapyTheme.TEXT_MUTED, false);
 			graphics.drawString(this.font, ">", this.contentX + this.contentWidth - 14, y + 13,
 					hover > 0.3F ? KapyTheme.TEXT : KapyTheme.TEXT_DIM, false);
+		} else if (setting instanceof TextSetting text) {
+			graphics.drawString(this.font, text.name(), this.contentX + 10, y + 5, KapyTheme.TEXT, false);
+
+			boolean editing = this.editingText == text;
+			int boxX = this.contentX + 10;
+			int boxY = y + 17;
+			int boxWidth = this.contentWidth - 20;
+			int boxHeight = 13;
+			KapyTheme.roundedRect(graphics, boxX, boxY, boxWidth, boxHeight, 3,
+					editing ? 0xFF232329 : 0xFF151519);
+			if (editing) {
+				graphics.renderOutline(boxX, boxY, boxWidth, boxHeight, 0xFF3A3A42);
+			}
+
+			String value = text.value();
+			if (value.isEmpty()) {
+				value = editing ? "" : "click to type a name";
+			}
+			int maxWidth = boxWidth - 12;
+			while (this.font.width(value) > maxWidth && value.length() > 1) {
+				value = value.substring(1);
+			}
+			graphics.drawString(this.font, value + (editing ? "_" : ""), boxX + 5, boxY + 3,
+					editing ? KapyTheme.TEXT : KapyTheme.TEXT_MUTED, false);
 		}
 	}
 
@@ -412,6 +441,10 @@ public class KapyScreen extends Screen {
 		double mouseX = click.x();
 		double mouseY = click.y();
 
+		if (this.editingText != null) {
+			this.editingText = null;
+		}
+
 		if (this.editingColor != null) {
 			return this.clickColorPicker(mouseX, mouseY);
 		}
@@ -465,6 +498,10 @@ public class KapyScreen extends Screen {
 				if (setting instanceof EnumSetting<?> choice) {
 					choice.cycle();
 					ModuleManager.save();
+					return true;
+				}
+				if (setting instanceof TextSetting text) {
+					this.editingText = text;
 					return true;
 				}
 			}
@@ -646,6 +683,23 @@ public class KapyScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
+		if (this.editingText != null) {
+			if (event.isEscape() || event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
+				this.editingText = null;
+				ModuleManager.save();
+				return true;
+			}
+			if (event.key() == GLFW.GLFW_KEY_BACKSPACE) {
+				String value = this.editingText.value();
+				if (!value.isEmpty()) {
+					this.editingText.set(value.substring(0, value.length() - 1));
+					ModuleManager.save();
+				}
+				return true;
+			}
+			return true;
+		}
+
 		if (event.isEscape() && this.openModule != null) {
 			if (this.editingColor != null) {
 				this.editingColor = null;
@@ -659,6 +713,23 @@ public class KapyScreen extends Screen {
 			return true;
 		}
 		return super.keyPressed(event);
+	}
+
+	@Override
+	public boolean charTyped(CharacterEvent event) {
+		if (this.editingText != null) {
+			int codepoint = event.codepoint();
+			boolean allowed = (codepoint >= 'a' && codepoint <= 'z')
+					|| (codepoint >= 'A' && codepoint <= 'Z')
+					|| (codepoint >= '0' && codepoint <= '9')
+					|| codepoint == '_';
+			if (allowed && this.editingText.value().length() < this.editingText.maxLength()) {
+				this.editingText.set(this.editingText.value() + (char) codepoint);
+				ModuleManager.save();
+			}
+			return true;
+		}
+		return super.charTyped(event);
 	}
 
 	@Override

@@ -1,13 +1,19 @@
 package com.kapy.client.mixin;
 
+import com.kapy.client.module.Modules;
 import com.kapy.client.module.modules.ZoomModule;
+import com.mojang.blaze3d.vertex.PoseStack;
 
 import net.minecraft.client.Camera;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.ItemInHandRenderer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(GameRenderer.class)
@@ -19,6 +25,18 @@ public class GameRendererMixin {
 			if (multiplier != 1.0F) {
 				info.setReturnValue(info.getReturnValue() * multiplier);
 			}
+		}
+	}
+
+	/**
+	 * The freelook camera sits behind the player, so a first-person hand at that
+	 * position would float in mid-air. Skipping the call itself keeps the hand
+	 * renderer's pose stack balanced.
+	 */
+	@Redirect(method = "renderItemInHand", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/ItemInHandRenderer;renderHandsWithItems(FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/player/LocalPlayer;I)V"))
+	private void kapy$hideFreelookHand(ItemInHandRenderer renderer, float partialTick, PoseStack poseStack, SubmitNodeCollector collector, LocalPlayer player, int lightCoords) {
+		if (!Modules.FREELOOK.isActive() && Modules.FREELOOK.weight() <= 0.01F) {
+			renderer.renderHandsWithItems(partialTick, poseStack, collector, player, lightCoords);
 		}
 	}
 }
