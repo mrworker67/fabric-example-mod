@@ -87,7 +87,7 @@ public final class SkinCache {
 			return null;
 		}
 
-		PlayerInfo info = minecraft.getConnection().getPlayerInfo(name);
+		PlayerInfo info = minecraft.getConnection().getPlayerInfoIgnoreCase(name);
 		if (info == null || info.getSkin() == null) {
 			return null;
 		}

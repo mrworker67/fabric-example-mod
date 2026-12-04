@@ -108,12 +108,7 @@ public class AntiVanishModule extends KapyModule {
 		}
 
 		// Player info survives a dimension change but not a new connection.
-		ClientPacketListener connection = minecraft.getConnection();
-		if (connection != this.lastConnection) {
-			this.clearAll();
-			this.lastConnection = connection;
-			this.settleUntil = now + SETTLE_MS;
-		}
+		this.syncConnection(minecraft);
 
 		if (minecraft.level != this.lastLevel) {
 			this.clearWorldState();
@@ -172,7 +167,14 @@ public class AntiVanishModule extends KapyModule {
 			return;
 		}
 
-		this.tabReady = true;
+		// The join packets can arrive before the first tick. Mark the connection
+		// here so tick() does not wipe the list we are about to build.
+		this.syncConnection(minecraft);
+		if (minecraft.getConnection() == null) {
+			return;
+		}
+
+		boolean sawOther = false;
 		long now = System.currentTimeMillis();
 
 		for (ClientboundPlayerInfoUpdatePacket.Entry entry : packet.entries()) {
@@ -180,6 +182,7 @@ public class AntiVanishModule extends KapyModule {
 			if (this.isSelf(id)) {
 				continue;
 			}
+			sawOther = true;
 
 			String name = "";
 			if (adds && entry.profile() != null) {
@@ -198,10 +201,16 @@ public class AntiVanishModule extends KapyModule {
 
 			if (entry.listed()) {
 				this.markListed(id);
+			} else if (this.isLikelyNpc(id)) {
+				// Shop and quest NPCs can be hidden from tab as well, but they are
+				// not players and must not produce vanish alerts.
+				this.markListed(id);
 			} else {
 				this.markHidden(id, name, now);
 			}
 		}
+
+		this.tabReady = this.tabReady || sawOther;
 	}
 
 	public void onPlayerInfoRemove(ClientboundPlayerInfoRemovePacket packet) {
@@ -210,6 +219,7 @@ public class AntiVanishModule extends KapyModule {
 			return;
 		}
 
+		this.syncConnection(minecraft);
 		for (UUID id : packet.profileIds()) {
 			if (this.isSelf(id)) {
 				continue;
@@ -224,7 +234,7 @@ public class AntiVanishModule extends KapyModule {
 		}
 
 		UUID id = packet.getUUID();
-		if (this.isSelf(id)) {
+		if (this.isSelf(id) || this.isLikelyNpc(id)) {
 			return;
 		}
 
@@ -449,7 +459,7 @@ public class AntiVanishModule extends KapyModule {
 			}
 
 			UUID id = player.getUUID();
-			if (this.listedPlayers.contains(id)) {
+			if (this.listedPlayers.contains(id) || this.isLikelyNpc(id)) {
 				continue;
 			}
 
@@ -647,6 +657,29 @@ public class AntiVanishModule extends KapyModule {
 		return minecraft.player != null && id.equals(minecraft.player.getUUID());
 	}
 
+	/**
+	 * NPC plugins expose fake players with no ping and no chat session. Real
+	 * remote players on an online-mode server always have a non-zero latency.
+	 */
+	private boolean isLikelyNpc(UUID id) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.getConnection() == null) {
+			return false;
+		}
+
+		PlayerInfo info = minecraft.getConnection().getPlayerInfo(id);
+		return info != null && info.getLatency() <= 0 && !info.hasVerifiableChat();
+	}
+
+	private void syncConnection(Minecraft minecraft) {
+		ClientPacketListener connection = minecraft.getConnection();
+		if (connection != this.lastConnection) {
+			this.clearAll();
+			this.lastConnection = connection;
+			this.settleUntil = System.currentTimeMillis() + SETTLE_MS;
+		}
+	}
+
 	private void message(String text) {
 		Minecraft.getInstance().gui.getChat().addMessage(Component.literal("[Kapy] " + text));
 	}
@@ -680,6 +713,7 @@ public class AntiVanishModule extends KapyModule {
 		this.listedPlayers.clear();
 		this.tabReady = false;
 		this.settleUntil = 0L;
+		this.lastTickAt = 0L;
 	}
 
 	/**
