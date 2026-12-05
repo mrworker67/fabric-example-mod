@@ -181,10 +181,18 @@ public class KapyScreen extends Screen {
 		String title = this.selected.displayName().toUpperCase(Locale.ROOT);
 		KapyTheme.scaledTrackedText(graphics, this.font, title, this.contentX, this.panelY + 14, TITLE_SCALE, KapyTheme.TEXT, 2);
 
-		String version = "v" + Kapy.version();
-		int versionWidth = KapyTheme.trackedWidth(this.font, version, 1);
-		KapyTheme.trackedText(graphics, this.font, version,
-				this.contentX + this.contentWidth - versionWidth, this.panelY + 16, KapyTheme.TEXT_DIM, 1);
+		if (this.selected == KapyCategory.HUD) {
+			String label = "EDIT HUD";
+			int labelWidth = KapyTheme.trackedWidth(this.font, label, 1);
+			KapyTheme.trackedText(graphics, this.font, label,
+					this.contentX + this.contentWidth - labelWidth, this.panelY + 16,
+					this.isHudEditorOver(mouseX, mouseY) ? KapyTheme.TEXT : KapyTheme.TEXT_MUTED, 1);
+		} else {
+			String version = "v" + Kapy.version();
+			int versionWidth = KapyTheme.trackedWidth(this.font, version, 1);
+			KapyTheme.trackedText(graphics, this.font, version,
+					this.contentX + this.contentWidth - versionWidth, this.panelY + 16, KapyTheme.TEXT_DIM, 1);
+		}
 
 		graphics.fill(this.contentX, this.panelY + 31, this.contentX + this.contentWidth, this.panelY + 32, KapyTheme.DIVIDER);
 
@@ -222,7 +230,7 @@ public class KapyScreen extends Screen {
 	private void renderModuleRow(GuiGraphics graphics, KapyModule module, int index, int y, int mouseX, int mouseY) {
 		boolean hovered = this.isOver(mouseX, mouseY, this.contentX, y, this.contentWidth, MODULE_HEIGHT)
 				&& mouseY >= this.listTop() && mouseY < this.listBottom();
-		float hover = this.animation("module:" + index, hovered, 16.0F);
+		float hover = this.animation("hover:module:" + module.id(), hovered, 16.0F);
 		float toggle = this.animateToggle(module);
 
 		KapyTheme.roundedRect(graphics, this.contentX, y, this.contentWidth, MODULE_HEIGHT, 5,
@@ -275,7 +283,7 @@ public class KapyScreen extends Screen {
 	private void renderSettingRow(GuiGraphics graphics, Setting<?> setting, int index, int y, int mouseX, int mouseY) {
 		boolean hovered = this.isOver(mouseX, mouseY, this.contentX, y, this.contentWidth, SETTING_HEIGHT)
 				&& mouseY >= this.settingsTop() && mouseY < this.settingsBottom();
-		float hover = this.animation("setting:" + index, hovered, 16.0F);
+		float hover = this.animation("hover:setting:" + this.openModule.id() + ":" + setting.id(), hovered, 16.0F);
 
 		KapyTheme.roundedRect(graphics, this.contentX, y, this.contentWidth, SETTING_HEIGHT, 5,
 				KapyTheme.blend(KapyTheme.CARD, KapyTheme.HOVER, hover));
@@ -284,7 +292,7 @@ public class KapyScreen extends Screen {
 			graphics.drawString(this.font, bool.name(), this.contentX + 10, y + 7, KapyTheme.TEXT, false);
 			graphics.drawString(this.font, bool.value() ? "Enabled" : "Disabled", this.contentX + 10, y + 18, KapyTheme.TEXT_DIM, false);
 			this.drawToggle(graphics, this.contentX + this.contentWidth - TOGGLE_WIDTH - 10,
-					y + (SETTING_HEIGHT - TOGGLE_HEIGHT) / 2, this.animateToggle(bool));
+					y + (SETTING_HEIGHT - TOGGLE_HEIGHT) / 2, this.animateToggle(this.openModule, bool));
 		} else if (setting instanceof NumberSetting number) {
 			graphics.drawString(this.font, number.name(), this.contentX + 10, y + 6, KapyTheme.TEXT, false);
 			String value = this.formatNumber(number);
@@ -523,6 +531,12 @@ public class KapyScreen extends Screen {
 			if (!this.isOver(mouseX, mouseY, this.panelX, this.panelY, this.panelWidth, this.panelHeight)) {
 				this.onClose();
 			}
+			return true;
+		}
+
+		if (this.selected == KapyCategory.HUD && this.isHudEditorOver(mouseX, mouseY)) {
+			ModuleManager.save();
+			this.minecraft.setScreen(new HudEditorScreen());
 			return true;
 		}
 
@@ -770,11 +784,16 @@ public class KapyScreen extends Screen {
 	}
 
 	private float animateToggle(KapyModule module) {
-		return this.animateToggle(module.id(), module.isEnabled());
+		return this.animateToggle("toggle:module:" + module.id(), module.isEnabled());
 	}
 
-	private float animateToggle(BooleanSetting setting) {
-		return this.animateToggle(setting.id(), setting.value());
+	/**
+	 * Setting ids repeat across modules (every HUD card has "background", all
+	 * three DonutSMP modules have "tracers"), so the module id has to be part of
+	 * the key or their knobs share one animation value.
+	 */
+	private float animateToggle(KapyModule module, BooleanSetting setting) {
+		return this.animateToggle("toggle:setting:" + module.id() + ":" + setting.id(), setting.value());
 	}
 
 	private float animateToggle(String key, boolean enabled) {
@@ -905,6 +924,13 @@ public class KapyScreen extends Screen {
 	private int presetColumns() {
 		int available = this.contentX + this.contentWidth - this.presetX();
 		return Math.max(1, available / (PRESET_SIZE + PRESET_GAP));
+	}
+
+	private boolean isHudEditorOver(double mouseX, double mouseY) {
+		String label = "EDIT HUD";
+		int labelWidth = KapyTheme.trackedWidth(this.font, label, 1);
+		int labelX = this.contentX + this.contentWidth - labelWidth;
+		return this.isOver(mouseX, mouseY, labelX - 6, this.panelY + 10, labelWidth + 12, 18);
 	}
 
 	private boolean isOver(double mouseX, double mouseY, int x, int y, int width, int height) {

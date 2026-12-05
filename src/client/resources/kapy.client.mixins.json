@@ -12,6 +12,7 @@
 		"ItemInHandRendererMixin",
 		"LevelRendererMixin",
 		"LightTextureMixin",
+		"MouseHandlerMixin",
 		"RenderTypeMixin",
 		"SkyRendererMixin"
 	],

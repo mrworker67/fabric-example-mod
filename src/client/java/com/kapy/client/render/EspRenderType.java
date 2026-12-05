@@ -25,6 +25,14 @@ public final class EspRenderType {
 	private EspRenderType() {
 	}
 
+	/**
+	 * Allows ESP to try again after a world change, instead of staying off for
+	 * the rest of the session after one bad frame.
+	 */
+	public static void reset() {
+		failed = false;
+	}
+
 	public static RenderType get() {
 		if (failed) {
 			return null;

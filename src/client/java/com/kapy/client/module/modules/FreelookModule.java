@@ -2,6 +2,7 @@ package com.kapy.client.module.modules;
 
 import com.kapy.client.KapyClient;
 import com.kapy.client.module.KapyModule;
+import com.kapy.client.module.setting.EnumSetting;
 import com.kapy.client.module.setting.NumberSetting;
 
 import net.minecraft.client.Camera;
@@ -9,6 +10,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 
 public class FreelookModule extends KapyModule {
+	public final EnumSetting<FreelookMode> mode = this.register(new EnumSetting<>("mode", "Activation", FreelookMode.HOLD));
 	public final NumberSetting distance = this.register(new NumberSetting("distance", "Camera distance", 1.5, 0.0, 4.0, 0.1));
 	public final NumberSetting smoothness = this.register(new NumberSetting("smoothness", "Look smoothing", 0.6, 0.1, 1.0, 0.05));
 	public final NumberSetting sensitivity = this.register(new NumberSetting("look_sensitivity", "Look sensitivity", 0.65, 0.1, 1.5, 0.05));
@@ -21,6 +23,7 @@ public class FreelookModule extends KapyModule {
 	private float lookPitch;
 	private float cameraDistance;
 	private boolean initialized;
+	private boolean toggled;
 	private long lastFrame;
 
 	public FreelookModule() {
@@ -29,6 +32,21 @@ public class FreelookModule extends KapyModule {
 
 	@Override
 	public void tick() {
+		Minecraft minecraft = Minecraft.getInstance();
+		KeyMapping key = KapyClient.getFreelookKey();
+
+		if (!this.isEnabled()) {
+			this.toggled = false;
+		} else if (this.mode.value() != FreelookMode.TOGGLE) {
+			this.toggled = false;
+		} else if (key != null && minecraft.player != null) {
+			// Every completed press flips the toggle, so mashing the key within
+			// a single tick still ends on the expected state.
+			while (key.consumeClick()) {
+				this.toggled = !this.toggled;
+			}
+		}
+
 		boolean active = this.isActive();
 		this.targetWeight = active ? 1.0F : 0.0F;
 		if (active) {
@@ -39,12 +57,15 @@ public class FreelookModule extends KapyModule {
 	public boolean isActive() {
 		Minecraft minecraft = Minecraft.getInstance();
 		KeyMapping key = KapyClient.getFreelookKey();
-		return this.isEnabled()
-				&& minecraft.screen == null
-				&& minecraft.mouseHandler.isMouseGrabbed()
-				&& minecraft.player != null
-				&& key != null
-				&& key.isDown();
+		if (!this.isEnabled()
+				|| minecraft.screen != null
+				|| !minecraft.mouseHandler.isMouseGrabbed()
+				|| minecraft.player == null
+				|| key == null) {
+			return false;
+		}
+
+		return this.mode.value() == FreelookMode.TOGGLE ? this.toggled : key.isDown();
 	}
 
 	public void addLook(double yawDelta, double pitchDelta) {

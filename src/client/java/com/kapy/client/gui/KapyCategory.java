@@ -8,7 +8,8 @@ public enum KapyCategory {
 	COMBAT("Combat", "Combat helpers and PvP utilities."),
 	DONUTSMP("DonutSMP", "DonutSMP-specific helpers."),
 	MISC("Misc", "Small quality-of-life tools."),
-	BASEFINDING("Basefinding", "Base and structure finding tools.");
+	BASEFINDING("Basefinding", "Base and structure finding tools."),
+	HUD("HUD", "On-screen overlays and HUD elements.");
 
 	private final String displayName;
 	private final String description;

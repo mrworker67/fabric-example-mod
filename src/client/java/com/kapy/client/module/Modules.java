@@ -2,11 +2,17 @@ package com.kapy.client.module;
 
 import com.kapy.client.module.modules.AntiVanishModule;
 import com.kapy.client.module.modules.BlockOutlineModule;
+import com.kapy.client.module.modules.CoordinatesModule;
+import com.kapy.client.module.modules.CpsModule;
 import com.kapy.client.module.modules.CustomGlintModule;
 import com.kapy.client.module.modules.CustomSkyModule;
+import com.kapy.client.module.modules.FpsModule;
 import com.kapy.client.module.modules.FreelookModule;
 import com.kapy.client.module.modules.FullbrightModule;
+import com.kapy.client.module.modules.HudModule;
 import com.kapy.client.module.modules.ItemPhysicsModule;
+import com.kapy.client.module.modules.KeystrokesModule;
+import com.kapy.client.module.modules.PingModule;
 import com.kapy.client.module.modules.PlayerEspModule;
 import com.kapy.client.module.modules.StorageEspModule;
 import com.kapy.client.module.modules.ViewmodelModule;
@@ -27,6 +33,12 @@ public final class Modules {
 	public static final PlayerEspModule PLAYER_ESP = new PlayerEspModule();
 	public static final AntiVanishModule ANTI_VANISH = new AntiVanishModule();
 
+	public static final CpsModule CPS = new CpsModule();
+	public static final FpsModule FPS = new FpsModule();
+	public static final PingModule PING = new PingModule();
+	public static final CoordinatesModule COORDINATES = new CoordinatesModule();
+	public static final KeystrokesModule KEYSTROKES = new KeystrokesModule();
+
 	public static final List<KapyModule> ALL = List.of(
 			CUSTOM_SKY,
 			CUSTOM_GLINT,
@@ -38,7 +50,20 @@ public final class Modules {
 			FREELOOK,
 			STORAGE_ESP,
 			PLAYER_ESP,
-			ANTI_VANISH
+			ANTI_VANISH,
+			CPS,
+			FPS,
+			PING,
+			COORDINATES,
+			KEYSTROKES
+	);
+
+	public static final List<HudModule> HUD_MODULES = List.of(
+			CPS,
+			FPS,
+			PING,
+			COORDINATES,
+			KEYSTROKES
 	);
 
 	private Modules() {

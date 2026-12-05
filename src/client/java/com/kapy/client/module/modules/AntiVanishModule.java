@@ -443,6 +443,10 @@ public class AntiVanishModule extends KapyModule {
 		return this.color.value();
 	}
 
+	public boolean showBoxes() {
+		return this.showBoxes.value();
+	}
+
 	public boolean tracers() {
 		return this.tracers.value();
 	}
@@ -535,7 +539,9 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	private void rebuildBoxes(Minecraft minecraft) {
-		if (!this.showBoxes.value() || minecraft.player == null) {
+		// The list feeds both the outlines and the tracers, so it must be built
+		// whenever either of them is on; the renderer decides what to draw.
+		if (minecraft.player == null || (!this.showBoxes.value() && !this.tracers.value())) {
 			this.boxList = List.of();
 			return;
 		}

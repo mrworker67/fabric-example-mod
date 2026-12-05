@@ -24,40 +24,48 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Outlines storage blocks through walls. Chunks are scanned incrementally with a
- * per-tick time budget, so increasing the range does not create frame spikes.
+ * Outlines storage blocks through walls. The block list is refreshed from loaded
+ * chunk sections once every half second; palette checks keep the scan cheap.
+ * Every block type carries its own colour, so one scan can draw many colours.
  */
 public class StorageEspModule extends KapyModule {
-	private static final int MAX_BOXES = 2048;
-	private static final long SCAN_BUDGET_NANOS = 1_500_000L;
-	private static final int SCAN_COOLDOWN_TICKS = 10;
+	private static final int SCAN_INTERVAL = 10;
+	private static final int MAX_BOXES = 1024;
+	private static final int MAX_TRACERS = 64;
 
-	public final ColorSetting color = this.register(new ColorSetting("color", "Outline colour", 0xFF4DD9FF));
+	public final BooleanSetting chest = this.register(new BooleanSetting("chest", "Chest", true));
+	public final ColorSetting chestColor = this.register(new ColorSetting("chest_color", "Chest colour", 0xFFFFA43B));
+	public final BooleanSetting trappedChest = this.register(new BooleanSetting("trapped_chest", "Trapped chest", true));
+	public final ColorSetting trappedChestColor = this.register(new ColorSetting("trapped_chest_color", "Trapped chest colour", 0xFFFF6B4D));
+	public final BooleanSetting enderChest = this.register(new BooleanSetting("ender_chest", "Ender chest", true));
+	public final ColorSetting enderChestColor = this.register(new ColorSetting("ender_chest_color", "Ender chest colour", 0xFFB06BFF));
+	public final BooleanSetting shulkerBox = this.register(new BooleanSetting("shulker_box", "Shulker box", true));
+	public final ColorSetting shulkerBoxColor = this.register(new ColorSetting("shulker_box_color", "Shulker box colour", 0xFFFF8FD1));
+	public final BooleanSetting barrel = this.register(new BooleanSetting("barrel", "Barrel", true));
+	public final ColorSetting barrelColor = this.register(new ColorSetting("barrel_color", "Barrel colour", 0xFFC9A15A));
+	public final BooleanSetting piston = this.register(new BooleanSetting("piston", "Piston", true));
+	public final ColorSetting pistonColor = this.register(new ColorSetting("piston_color", "Piston colour", 0xFFBFC3CC));
+	public final BooleanSetting stickyPiston = this.register(new BooleanSetting("sticky_piston", "Sticky piston", true));
+	public final ColorSetting stickyPistonColor = this.register(new ColorSetting("sticky_piston_color", "Sticky piston colour", 0xFF6BE88A));
+	public final BooleanSetting spawner = this.register(new BooleanSetting("spawner", "Mob spawner", true));
+	public final ColorSetting spawnerColor = this.register(new ColorSetting("spawner_color", "Mob spawner colour", 0xFF4DD9FF));
+	public final BooleanSetting hopper = this.register(new BooleanSetting("hopper", "Hopper", true));
+	public final ColorSetting hopperColor = this.register(new ColorSetting("hopper_color", "Hopper colour", 0xFF9AA0A8));
+
 	public final NumberSetting thickness = this.register(new NumberSetting("thickness", "Outline thickness", 2.0, 1.0, 6.0, 0.5));
 	public final BooleanSetting tracers = this.register(new BooleanSetting("tracers", "Tracers", true));
 	public final NumberSetting tracerThickness = this.register(new NumberSetting("tracer_thickness", "Tracer thickness", 2.0, 1.0, 6.0, 0.5));
-	public final NumberSetting range = this.register(new NumberSetting("range", "Scan range", 12.0, 2.0, 16.0, 1.0));
-	public final BooleanSetting chest = this.register(new BooleanSetting("chest", "Chest", true));
-	public final BooleanSetting trappedChest = this.register(new BooleanSetting("trapped_chest", "Trapped chest", true));
-	public final BooleanSetting enderChest = this.register(new BooleanSetting("ender_chest", "Ender chest", true));
-	public final BooleanSetting shulkerBox = this.register(new BooleanSetting("shulker_box", "Shulker box", true));
-	public final BooleanSetting barrel = this.register(new BooleanSetting("barrel", "Barrel", true));
-	public final BooleanSetting piston = this.register(new BooleanSetting("piston", "Piston", true));
-	public final BooleanSetting stickyPiston = this.register(new BooleanSetting("sticky_piston", "Sticky piston", true));
-	public final BooleanSetting spawner = this.register(new BooleanSetting("spawner", "Mob spawner", true));
-	public final BooleanSetting hopper = this.register(new BooleanSetting("hopper", "Hopper", true));
 
-	private volatile List<AABB> boxes = List.of();
-	private volatile List<AABB> tracerBoxes = List.of();
-	private final List<AABB> pending = new ArrayList<>();
+	private volatile List<Box> boxes = List.of();
+	private volatile List<Box> tracerBoxes = List.of();
 	private ClientLevel lastLevel;
-	private boolean scanning;
-	private int scanRadius;
-	private int scanCenterChunkX;
-	private int scanCenterChunkZ;
-	private int scanCursor;
-	private int scanTotal;
-	private int cooldown;
+	private int refreshTimer;
+
+	/**
+	 * A single outlined block, carrying the colour of its block type.
+	 */
+	public record Box(AABB bounds, int color) {
+	}
 
 	public StorageEspModule() {
 		super(KapyCategory.DONUTSMP, "storage_esp", "Storage ESP",
@@ -66,73 +74,40 @@ public class StorageEspModule extends KapyModule {
 
 	@Override
 	public void tick() {
-		Minecraft minecraft = Minecraft.getInstance();
-		ClientLevel level = minecraft.level;
-		if (!this.isEnabled() || level == null || minecraft.player == null) {
-			this.boxes = List.of();
-			this.tracerBoxes = List.of();
-			this.scanning = false;
-			this.pending.clear();
-			this.cooldown = 0;
+		if (!this.isEnabled()) {
+			if (!this.boxes.isEmpty()) {
+				this.boxes = List.of();
+				this.tracerBoxes = List.of();
+			}
 			this.lastLevel = null;
+			this.refreshTimer = 0;
 			return;
 		}
 
+		// Boxes from the previous dimension would otherwise stay on screen until
+		// the next scan, floating in the new world.
+		ClientLevel level = Minecraft.getInstance().level;
 		if (level != this.lastLevel) {
-			// Old boxes belong to the previous dimension; do not draw them here.
 			this.lastLevel = level;
 			this.boxes = List.of();
 			this.tracerBoxes = List.of();
-			this.scanning = false;
-			this.pending.clear();
-			this.cooldown = 0;
+			this.refreshTimer = 0;
 		}
 
-		int radius = Math.min(Math.max(2, (int) Math.round(this.range.value())),
-				Math.max(2, minecraft.options.renderDistance().get()));
-		int centerChunkX = minecraft.player.blockPosition().getX() >> 4;
-		int centerChunkZ = minecraft.player.blockPosition().getZ() >> 4;
-
-		if (this.scanning && (radius != this.scanRadius
-				|| Math.abs(centerChunkX - this.scanCenterChunkX) > this.scanRadius
-				|| Math.abs(centerChunkZ - this.scanCenterChunkZ) > this.scanRadius)) {
-			// The player left the scanned area; abandon the partial pass.
-			this.scanning = false;
-			this.pending.clear();
-			this.cooldown = 0;
+		if (this.refreshTimer > 0) {
+			this.refreshTimer--;
+			return;
 		}
-
-		if (!this.scanning) {
-			if (this.cooldown > 0) {
-				this.cooldown--;
-				return;
-			}
-			this.beginScan(radius, centerChunkX, centerChunkZ);
-		}
-
-		long deadline = System.nanoTime() + SCAN_BUDGET_NANOS;
-		while (this.scanning && System.nanoTime() < deadline) {
-			this.scanStep(level);
-		}
-
-		if (!this.scanning) {
-			this.boxes = List.copyOf(this.pending);
-			this.pending.clear();
-			this.cooldown = SCAN_COOLDOWN_TICKS;
-			this.rebuildTracers(minecraft.player.position());
-		}
+		this.refreshTimer = SCAN_INTERVAL;
+		this.refresh(Minecraft.getInstance());
 	}
 
-	public List<AABB> boxes() {
+	public List<Box> boxes() {
 		return this.boxes;
 	}
 
-	public List<AABB> tracerBoxes() {
+	public List<Box> tracerBoxes() {
 		return this.tracerBoxes;
-	}
-
-	public int color() {
-		return this.color.value();
 	}
 
 	public float thickness() {
@@ -147,122 +122,128 @@ public class StorageEspModule extends KapyModule {
 		return this.tracerThickness.value().floatValue();
 	}
 
-	private void rebuildTracers(Vec3 from) {
-		if (this.boxes.isEmpty()) {
+	private void refresh(Minecraft minecraft) {
+		ClientLevel level = minecraft.level;
+		if (level == null || minecraft.player == null) {
+			this.boxes = List.of();
 			this.tracerBoxes = List.of();
 			return;
 		}
 
-		List<AABB> sorted = new ArrayList<>(this.boxes);
-		sorted.sort(Comparator.comparingDouble(box -> {
-			Vec3 center = box.getCenter();
-			double dx = center.x - from.x;
-			double dy = center.y - from.y;
-			double dz = center.z - from.z;
-			return dx * dx + dy * dy + dz * dz;
-		}));
-
-		int limit = Math.min(64, sorted.size());
-		this.tracerBoxes = List.copyOf(sorted.subList(0, limit));
-	}
-
-	private void beginScan(int radius, int centerChunkX, int centerChunkZ) {
-		this.scanning = true;
-		this.pending.clear();
-		this.scanRadius = radius;
-		this.scanCenterChunkX = centerChunkX;
-		this.scanCenterChunkZ = centerChunkZ;
-		this.scanCursor = 0;
-		this.scanTotal = (radius * 2 + 1) * (radius * 2 + 1);
-	}
-
-	private void scanStep(ClientLevel level) {
-		if (this.scanCursor >= this.scanTotal) {
-			this.scanning = false;
-			return;
-		}
-
-		int side = this.scanRadius * 2 + 1;
-		int index = this.scanCursor++;
-		int chunkX = this.scanCenterChunkX + (index % side) - this.scanRadius;
-		int chunkZ = this.scanCenterChunkZ + (index / side) - this.scanRadius;
-
+		int radius = Math.min(8, Math.max(2, minecraft.options.renderDistance().get()));
+		int centerChunkX = minecraft.player.blockPosition().getX() >> 4;
+		int centerChunkZ = minecraft.player.blockPosition().getZ() >> 4;
 		ClientChunkCache cache = level.getChunkSource();
-		LevelChunk chunk = cache.getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
-		if (chunk != null) {
-			this.collect(chunk, chunkX, chunkZ);
-		}
+		List<Box> found = new ArrayList<>();
 
-		if (this.scanCursor >= this.scanTotal || this.pending.size() >= MAX_BOXES) {
-			this.scanning = false;
-		}
-	}
+		for (int chunkX = centerChunkX - radius; chunkX <= centerChunkX + radius; chunkX++) {
+			for (int chunkZ = centerChunkZ - radius; chunkZ <= centerChunkZ + radius; chunkZ++) {
+				LevelChunk chunk = cache.getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
+				if (chunk == null) {
+					continue;
+				}
 
-	private void collect(LevelChunk chunk, int chunkX, int chunkZ) {
-		LevelChunkSection[] sections = chunk.getSections();
-		int minSectionY = chunk.getMinY() >> 4;
-		int baseX = chunkX << 4;
-		int baseZ = chunkZ << 4;
+				LevelChunkSection[] sections = chunk.getSections();
+				int minSectionY = chunk.getMinY() >> 4;
+				int baseX = chunkX << 4;
+				int baseZ = chunkZ << 4;
 
-		for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-			LevelChunkSection section = sections[sectionIndex];
-			if (section == null || section.hasOnlyAir() || !section.maybeHas(this::isTarget)) {
-				continue;
-			}
+				for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
+					LevelChunkSection section = sections[sectionIndex];
+					if (section == null || section.hasOnlyAir() || !section.maybeHas(this::isTarget)) {
+						continue;
+					}
 
-			int baseY = (minSectionY + sectionIndex) << 4;
-			for (int y = 0; y < 16; y++) {
-				for (int z = 0; z < 16; z++) {
-					for (int x = 0; x < 16; x++) {
-						if (!this.isTarget(section.getBlockState(x, y, z))) {
-							continue;
-						}
+					int baseY = (minSectionY + sectionIndex) << 4;
+					for (int y = 0; y < 16; y++) {
+						for (int z = 0; z < 16; z++) {
+							for (int x = 0; x < 16; x++) {
+								int color = this.colorFor(section.getBlockState(x, y, z));
+								if (color < 0) {
+									continue;
+								}
 
-						int worldX = baseX + x;
-						int worldY = baseY + y;
-						int worldZ = baseZ + z;
-						this.pending.add(new AABB(worldX, worldY, worldZ,
-								worldX + 1.0, worldY + 1.0, worldZ + 1.0));
+								int worldX = baseX + x;
+								int worldY = baseY + y;
+								int worldZ = baseZ + z;
+								found.add(new Box(new AABB(worldX, worldY, worldZ,
+										worldX + 1.0, worldY + 1.0, worldZ + 1.0), color));
 
-						if (this.pending.size() >= MAX_BOXES) {
-							return;
+								if (found.size() >= MAX_BOXES) {
+									this.publish(found, minecraft.player.position());
+									return;
+								}
+							}
 						}
 					}
 				}
 			}
 		}
+
+		this.publish(found, minecraft.player.position());
+	}
+
+	private void publish(List<Box> found, Vec3 from) {
+		this.boxes = List.copyOf(found);
+		this.tracerBoxes = nearest(found, from);
+	}
+
+	/**
+	 * Only the closest boxes get tracers; a full scan can hold hundreds of them.
+	 */
+	private static List<Box> nearest(List<Box> found, Vec3 from) {
+		if (found.size() <= MAX_TRACERS) {
+			return List.copyOf(found);
+		}
+
+		List<Box> sorted = new ArrayList<>(found);
+		sorted.sort(Comparator.comparingDouble(box -> {
+			Vec3 center = box.bounds().getCenter();
+			double dx = center.x - from.x;
+			double dy = center.y - from.y;
+			double dz = center.z - from.z;
+			return dx * dx + dy * dy + dz * dz;
+		}));
+		return List.copyOf(sorted.subList(0, MAX_TRACERS));
 	}
 
 	private boolean isTarget(BlockState state) {
+		return this.colorFor(state) >= 0;
+	}
+
+	/**
+	 * The outline colour for a block, or -1 when that block type is turned off.
+	 */
+	private int colorFor(BlockState state) {
 		Block block = state.getBlock();
 
 		if (block instanceof ShulkerBoxBlock) {
-			return this.shulkerBox.value();
+			return this.shulkerBox.value() ? this.shulkerBoxColor.value() : -1;
 		}
 		if (block == Blocks.CHEST) {
-			return this.chest.value();
+			return this.chest.value() ? this.chestColor.value() : -1;
 		}
 		if (block == Blocks.TRAPPED_CHEST) {
-			return this.trappedChest.value();
+			return this.trappedChest.value() ? this.trappedChestColor.value() : -1;
 		}
 		if (block == Blocks.ENDER_CHEST) {
-			return this.enderChest.value();
+			return this.enderChest.value() ? this.enderChestColor.value() : -1;
 		}
 		if (block == Blocks.BARREL) {
-			return this.barrel.value();
+			return this.barrel.value() ? this.barrelColor.value() : -1;
 		}
 		if (block == Blocks.PISTON) {
-			return this.piston.value();
+			return this.piston.value() ? this.pistonColor.value() : -1;
 		}
 		if (block == Blocks.STICKY_PISTON) {
-			return this.stickyPiston.value();
+			return this.stickyPiston.value() ? this.stickyPistonColor.value() : -1;
 		}
 		if (block == Blocks.SPAWNER) {
-			return this.spawner.value();
+			return this.spawner.value() ? this.spawnerColor.value() : -1;
 		}
 		if (block == Blocks.HOPPER) {
-			return this.hopper.value();
+			return this.hopper.value() ? this.hopperColor.value() : -1;
 		}
-		return false;
+		return -1;
 	}
 }
