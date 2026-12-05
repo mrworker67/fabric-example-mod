@@ -8,6 +8,8 @@ import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.scores.PlayerTeam;
 
+import java.text.Normalizer;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -40,11 +42,17 @@ public final class StaffDirectory {
 	static {
 		BASE_RANKS.put("owner", 100);
 		BASE_RANKS.put("coowner", 100);
+		BASE_RANKS.put("director", 95);
+		BASE_RANKS.put("superadmin", 93);
+		BASE_RANKS.put("coadmin", 92);
 		BASE_RANKS.put("admin", 90);
 		BASE_RANKS.put("administrator", 90);
+		BASE_RANKS.put("operator", 88);
 		BASE_RANKS.put("manager", 86);
 		BASE_RANKS.put("management", 86);
 		BASE_RANKS.put("lead", 84);
+		BASE_RANKS.put("supervisor", 82);
+		BASE_RANKS.put("coordinator", 81);
 		BASE_RANKS.put("developer", 80);
 		BASE_RANKS.put("dev", 80);
 		BASE_RANKS.put("coder", 78);
@@ -180,7 +188,10 @@ public final class StaffDirectory {
 	}
 
 	private static int match(String text, Map<String, Integer> ranks) {
-		String[] tokens = text.toLowerCase(Locale.ROOT)
+		// Ranks are styled differently on every server: colours, brackets, pipes,
+		// symbols, fullwidth letters, small caps and Cyrillic lookalikes. Fold all
+		// of that down to plain lowercase ASCII before matching.
+		String[] tokens = fold(text)
 				.replaceAll("[^a-z0-9]+", " ")
 				.trim()
 				.split(" ");
@@ -229,6 +240,72 @@ public final class StaffDirectory {
 			table.put(clean, BASE_RANKS.getOrDefault(clean, UNKNOWN_KEYWORD_WEIGHT));
 		}
 		return table;
+	}
+
+	/**
+	 * Compatibility-decomposes the text (fullwidth and circled letters) and maps
+	 * common stylised lookalikes onto the ASCII letter they imitate.
+	 */
+	private static String fold(String text) {
+		String decomposed = Normalizer.normalize(text, Normalizer.Form.NFKD);
+		StringBuilder out = new StringBuilder(decomposed.length());
+		for (int i = 0; i < decomposed.length(); i++) {
+			char character = Character.toLowerCase(decomposed.charAt(i));
+			char mapped = foldCharacter(character);
+			out.append(mapped == 0 ? character : mapped);
+		}
+		return out.toString();
+	}
+
+	private static char foldCharacter(char character) {
+		return switch (character) {
+			// Small capitals, popular for "fancy" rank tags.
+			case '\u1D00' -> 'a';
+			case '\u0299' -> 'b';
+			case '\u1D04' -> 'c';
+			case '\u1D05' -> 'd';
+			case '\u1D07' -> 'e';
+			case '\uA730' -> 'f';
+			case '\u0262' -> 'g';
+			case '\u029C' -> 'h';
+			case '\u026A' -> 'i';
+			case '\u1D0A' -> 'j';
+			case '\u1D0B' -> 'k';
+			case '\u029F' -> 'l';
+			case '\u1D0D' -> 'm';
+			case '\u0274' -> 'n';
+			case '\u1D0F' -> 'o';
+			case '\u1D18' -> 'p';
+			case '\u01EB' -> 'q';
+			case '\u0280' -> 'r';
+			case '\uA731' -> 's';
+			case '\u1D1B' -> 't';
+			case '\u1D1C' -> 'u';
+			case '\u1D20' -> 'v';
+			case '\u1D21' -> 'w';
+			case '\u028F' -> 'y';
+			case '\u1D22' -> 'z';
+			// Cyrillic and Greek letters that look like Latin ones, often used to
+			// dodge filters or to decorate a tag.
+			case '\u0430' -> 'a';
+			case '\u0432' -> 'b';
+			case '\u0441' -> 'c';
+			case '\u0435' -> 'e';
+			case '\u043D' -> 'h';
+			case '\u0456' -> 'i';
+			case '\u0458' -> 'j';
+			case '\u043A' -> 'k';
+			case '\u043C' -> 'm';
+			case '\u043E' -> 'o';
+			case '\u0440' -> 'p';
+			case '\u0455' -> 's';
+			case '\u0442' -> 't';
+			case '\u0443' -> 'y';
+			case '\u0445' -> 'x';
+			case '\u03B1' -> 'a';
+			case '\u03BF' -> 'o';
+			default -> 0;
+		};
 	}
 
 	private static boolean containsName(List<String> names, String name) {
