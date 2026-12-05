@@ -34,9 +34,18 @@ public class HudEditorScreen extends Screen {
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
 		graphics.fillGradient(0, 0, this.width, this.height, 0xC6000000, 0xD4020204);
 
+		// A faint grid makes the drag targets easier to line up by eye.
+		int grid = 0x0CFFFFFF;
+		for (int x = 0; x < this.width; x += 40) {
+			graphics.fill(x, 0, x + 1, this.height, grid);
+		}
+		for (int y = 0; y < this.height; y += 40) {
+			graphics.fill(0, y, this.width, y + 1, grid);
+		}
+
 		String title = "HUD EDITOR";
 		KapyTheme.trackedCentered(graphics, this.font, title, this.width / 2, 18, KapyTheme.TEXT, 2);
-		graphics.drawCenteredString(this.font, "Drag a module to move it  -  Esc to save and close",
+		graphics.drawCenteredString(this.font, "Drag to move  -  Scroll to resize  -  Esc to save and close",
 				this.width / 2, 34, KapyTheme.TEXT_DIM);
 
 		List<HudModule> modules = HudRenderer.visibleModules();
@@ -106,6 +115,29 @@ public class HudEditorScreen extends Screen {
 			return true;
 		}
 		return super.mouseReleased(click);
+	}
+
+	/**
+	 * Scroll over a card to resize it. Scale is the same setting the module's
+	 * settings page exposes, just reachable without leaving the editor.
+	 */
+	@Override
+	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		if (verticalAmount != 0.0) {
+			List<HudModule> modules = HudRenderer.visibleModules();
+			for (int i = modules.size() - 1; i >= 0; i--) {
+				HudModule module = modules.get(i);
+				HudRenderer.Layout layout = HudRenderer.layout(module, this.width, this.height);
+				if (!layout.contains(mouseX, mouseY)) {
+					continue;
+				}
+
+				module.scale.set(module.scale.value() + verticalAmount * 0.05);
+				ModuleManager.save();
+				return true;
+			}
+		}
+		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
 	}
 
 	@Override

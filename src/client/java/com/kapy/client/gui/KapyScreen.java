@@ -8,6 +8,7 @@ import com.kapy.client.module.setting.BooleanSetting;
 import com.kapy.client.module.setting.ButtonSetting;
 import com.kapy.client.module.setting.ColorSetting;
 import com.kapy.client.module.setting.EnumSetting;
+import com.kapy.client.module.setting.NameListSetting;
 import com.kapy.client.module.setting.NumberSetting;
 import com.kapy.client.module.setting.Setting;
 import com.kapy.client.module.setting.TextSetting;
@@ -57,6 +58,8 @@ public class KapyScreen extends Screen {
 	private KapyModule openModule;
 	private ColorSetting editingColor;
 	private TextSetting editingText;
+	private NameListSetting editingNames;
+	private String nameBuffer = "";
 	private NumberSetting draggingNumber;
 	private PickerTarget pickerTarget = PickerTarget.NONE;
 	private float pickerHue;
@@ -269,7 +272,7 @@ public class KapyScreen extends Screen {
 			graphics.enableScissor(this.contentX, top, this.contentX + this.contentWidth, bottom);
 			for (int i = 0; i < settings.size(); i++) {
 				int y = this.settingRowY(i);
-				if (y + SETTING_HEIGHT < top || y > bottom) {
+				if (y + this.settingRowHeight(settings.get(i)) < top || y > bottom) {
 					continue;
 				}
 				this.renderSettingRow(graphics, settings.get(i), i, y, mouseX, mouseY);
@@ -281,11 +284,12 @@ public class KapyScreen extends Screen {
 	}
 
 	private void renderSettingRow(GuiGraphics graphics, Setting<?> setting, int index, int y, int mouseX, int mouseY) {
-		boolean hovered = this.isOver(mouseX, mouseY, this.contentX, y, this.contentWidth, SETTING_HEIGHT)
+		int height = this.settingRowHeight(setting);
+		boolean hovered = this.isOver(mouseX, mouseY, this.contentX, y, this.contentWidth, height)
 				&& mouseY >= this.settingsTop() && mouseY < this.settingsBottom();
 		float hover = this.animation("hover:setting:" + this.openModule.id() + ":" + setting.id(), hovered, 16.0F);
 
-		KapyTheme.roundedRect(graphics, this.contentX, y, this.contentWidth, SETTING_HEIGHT, 5,
+		KapyTheme.roundedRect(graphics, this.contentX, y, this.contentWidth, height, 5,
 				KapyTheme.blend(KapyTheme.CARD, KapyTheme.HOVER, hover));
 
 		if (setting instanceof BooleanSetting bool) {
@@ -349,6 +353,8 @@ public class KapyScreen extends Screen {
 			}
 			graphics.drawString(this.font, value + (editing ? "_" : ""), boxX + 5, boxY + 3,
 					editing ? KapyTheme.TEXT : KapyTheme.TEXT_MUTED, false);
+		} else if (setting instanceof NameListSetting names) {
+			this.renderNameList(graphics, names, y, height, mouseX, mouseY);
 		} else if (setting instanceof ButtonSetting button) {
 			int buttonX = this.contentX + 10;
 			int buttonY = y + 8;
@@ -359,6 +365,95 @@ public class KapyScreen extends Screen {
 			graphics.drawCenteredString(this.font, button.name(), buttonX + buttonWidth / 2, buttonY + 5,
 					hover > 0.1F ? KapyTheme.TEXT : KapyTheme.TEXT_MUTED);
 		}
+	}
+
+	/**
+	 * Settings are not all the same height: the name list grows a chip row for
+	 * every few names that are added.
+	 */
+	private int settingRowHeight(Setting<?> setting) {
+		if (setting instanceof NameListSetting names) {
+			return 38 + this.chipRows(names) * 14;
+		}
+		return SETTING_HEIGHT;
+	}
+
+	private int chipRows(NameListSetting setting) {
+		int available = Math.max(24, this.contentWidth - 20);
+		int rows = 1;
+		int x = 0;
+		for (String name : setting.names()) {
+			int width = this.font.width(name) + 14;
+			if (x > 0 && x + width > available) {
+				rows++;
+				x = 0;
+			}
+			x += width + 4;
+		}
+		return rows;
+	}
+
+	private void renderNameList(GuiGraphics graphics, NameListSetting setting, int y, int height,
+			int mouseX, int mouseY) {
+		graphics.drawString(this.font, setting.name(), this.contentX + 10, y + 5, KapyTheme.TEXT, false);
+
+		String counter = setting.names().size() + "/" + setting.limit();
+		graphics.drawString(this.font, counter, this.contentX + this.contentWidth - 10 - this.font.width(counter),
+				y + 5, KapyTheme.TEXT_DIM, false);
+
+		int startX = this.contentX + 10;
+		int available = this.contentWidth - 20;
+		int chipX = startX;
+		int chipY = y + 16;
+		for (String name : setting.names()) {
+			int width = this.font.width(name) + 14;
+			if (chipX > startX && chipX + width > startX + available) {
+				chipX = startX;
+				chipY += 14;
+			}
+			boolean hover = this.isOver(mouseX, mouseY, chipX, chipY, width, 12);
+			KapyTheme.roundedRect(graphics, chipX, chipY, width, 12, 3, hover ? 0xFF3A1A22 : 0xFF1D1D24);
+			graphics.drawString(this.font, name, chipX + 4, chipY + 2,
+					hover ? 0xFFFF9AA0 : KapyTheme.TEXT_MUTED, false);
+			chipX += width + 4;
+		}
+
+		boolean editing = this.editingNames == setting;
+		int boxY = y + height - 16;
+		KapyTheme.roundedRect(graphics, startX, boxY, available, 13, 3, editing ? 0xFF232329 : 0xFF151519);
+		if (editing) {
+			graphics.renderOutline(startX, boxY, available, 13, 0xFF3A3A42);
+		}
+
+		String text = editing ? this.nameBuffer : "click, type a name, press Enter";
+		int maxWidth = available - 12;
+		while (this.font.width(text) > maxWidth && text.length() > 1) {
+			text = text.substring(0, text.length() - 1);
+		}
+		graphics.drawString(this.font, editing ? text + "_" : text, startX + 5, boxY + 3,
+				editing ? KapyTheme.TEXT : KapyTheme.TEXT_DIM, false);
+	}
+
+	/**
+	 * The chip under the cursor, or null. Mirrors the layout in renderNameList.
+	 */
+	private String chipAt(NameListSetting setting, int y, double mouseX, double mouseY) {
+		int startX = this.contentX + 10;
+		int available = this.contentWidth - 20;
+		int chipX = startX;
+		int chipY = y + 16;
+		for (String name : setting.names()) {
+			int width = this.font.width(name) + 14;
+			if (chipX > startX && chipX + width > startX + available) {
+				chipX = startX;
+				chipY += 14;
+			}
+			if (this.isOver(mouseX, mouseY, chipX, chipY, width, 12)) {
+				return name;
+			}
+			chipX += width + 4;
+		}
+		return null;
 	}
 
 	private void renderColorPicker(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -462,6 +557,10 @@ public class KapyScreen extends Screen {
 		if (this.editingText != null) {
 			this.editingText = null;
 		}
+		if (this.editingNames != null) {
+			this.editingNames = null;
+			this.nameBuffer = "";
+		}
 
 		if (this.editingColor != null) {
 			return this.clickColorPicker(mouseX, mouseY);
@@ -489,10 +588,11 @@ public class KapyScreen extends Screen {
 			List<Setting<?>> settings = this.openModule.settings();
 			for (int i = 0; i < settings.size(); i++) {
 				int y = this.settingRowY(i);
-				if (y + SETTING_HEIGHT < this.settingsTop() || y > this.settingsBottom()) {
+				int height = this.settingRowHeight(settings.get(i));
+				if (y + height < this.settingsTop() || y > this.settingsBottom()) {
 					continue;
 				}
-				if (!this.isOver(mouseX, mouseY, this.contentX, y, this.contentWidth, SETTING_HEIGHT)) {
+				if (!this.isOver(mouseX, mouseY, this.contentX, y, this.contentWidth, height)) {
 					continue;
 				}
 
@@ -516,6 +616,17 @@ public class KapyScreen extends Screen {
 				if (setting instanceof EnumSetting<?> choice) {
 					choice.cycle();
 					ModuleManager.save();
+					return true;
+				}
+				if (setting instanceof NameListSetting names) {
+					String chip = this.chipAt(names, y, mouseX, mouseY);
+					if (chip != null) {
+						names.remove(chip);
+						ModuleManager.save();
+						return true;
+					}
+					this.editingNames = names;
+					this.nameBuffer = "";
 					return true;
 				}
 				if (setting instanceof TextSetting text) {
@@ -711,6 +822,32 @@ public class KapyScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
+		if (this.editingNames != null) {
+			if (event.isEscape()) {
+				this.editingNames = null;
+				this.nameBuffer = "";
+				return true;
+			}
+			if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
+				// Enter commits the name and keeps the field open, so another can follow.
+				if (this.nameBuffer.isEmpty()) {
+					this.editingNames = null;
+				} else {
+					this.editingNames.add(this.nameBuffer);
+					this.nameBuffer = "";
+					ModuleManager.save();
+				}
+				return true;
+			}
+			if (event.key() == GLFW.GLFW_KEY_BACKSPACE) {
+				if (!this.nameBuffer.isEmpty()) {
+					this.nameBuffer = this.nameBuffer.substring(0, this.nameBuffer.length() - 1);
+				}
+				return true;
+			}
+			return true;
+		}
+
 		if (this.editingText != null) {
 			if (event.isEscape() || event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
 				this.editingText = null;
@@ -745,6 +882,18 @@ public class KapyScreen extends Screen {
 
 	@Override
 	public boolean charTyped(CharacterEvent event) {
+		if (this.editingNames != null) {
+			int codepoint = event.codepoint();
+			boolean allowed = (codepoint >= 'a' && codepoint <= 'z')
+					|| (codepoint >= 'A' && codepoint <= 'Z')
+					|| (codepoint >= '0' && codepoint <= '9')
+					|| codepoint == '_';
+			if (allowed && this.nameBuffer.length() < NameListSetting.MAX_NAME_LENGTH) {
+				this.nameBuffer = this.nameBuffer + (char) codepoint;
+			}
+			return true;
+		}
+
 		if (this.editingText != null) {
 			int codepoint = event.codepoint();
 			boolean allowed = (codepoint >= 'a' && codepoint <= 'z')
@@ -885,7 +1034,11 @@ public class KapyScreen extends Screen {
 		if (this.openModule == null || this.openModule.settings().isEmpty()) {
 			return 0;
 		}
-		return this.openModule.settings().size() * (SETTING_HEIGHT + SETTING_GAP) - SETTING_GAP;
+		int height = 0;
+		for (Setting<?> setting : this.openModule.settings()) {
+			height += this.settingRowHeight(setting) + SETTING_GAP;
+		}
+		return height - SETTING_GAP;
 	}
 
 	private int settingsStartY() {
@@ -893,7 +1046,12 @@ public class KapyScreen extends Screen {
 	}
 
 	private int settingRowY(int index) {
-		return this.settingsStartY() + index * (SETTING_HEIGHT + SETTING_GAP) - (int) this.scroll;
+		int y = this.settingsStartY() - (int) this.scroll;
+		List<Setting<?>> settings = this.openModule.settings();
+		for (int i = 0; i < index && i < settings.size(); i++) {
+			y += this.settingRowHeight(settings.get(i)) + SETTING_GAP;
+		}
+		return y;
 	}
 
 	private double maxSettingsScroll() {

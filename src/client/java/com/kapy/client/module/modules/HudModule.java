@@ -19,13 +19,30 @@ public abstract class HudModule extends KapyModule {
 	public final BooleanSetting background = this.register(new BooleanSetting("background", "Background", true));
 
 	protected HudModule(String id, String name, String description, double defaultX, double defaultY) {
-		super(KapyCategory.HUD, id, name, description);
+		this(KapyCategory.HUD, id, name, description, defaultX, defaultY);
+	}
+
+	/**
+	 * A HUD card that lives in another category. It still shows up in the HUD
+	 * editor, because the editor reads {@code Modules.HUD_MODULES} rather than
+	 * the module's category.
+	 */
+	protected HudModule(KapyCategory category, String id, String name, String description,
+			double defaultX, double defaultY) {
+		super(category, id, name, description);
 		this.x.set(defaultX);
 		this.y.set(defaultY);
 		// HUD elements start visible so a fresh install shows the overlay. This
 		// must not save: construction happens inside ModuleManager.load(), before
 		// the saved config is read, and that config still wins.
 		this.applyLoadedEnabled(true);
+	}
+
+	/**
+	 * True when the module paints its own card instead of the default one.
+	 */
+	public boolean customBackground() {
+		return false;
 	}
 
 	/**

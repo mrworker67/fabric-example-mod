@@ -1,49 +1,42 @@
 package com.kapy.client.render;
 
-import com.kapy.Kapy;
 import com.kapy.client.module.Modules;
 import com.kapy.client.module.modules.StorageEspModule;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 
-import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
+import net.minecraft.client.Camera;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
+import org.joml.Vector4f;
+
 /**
- * Draws the ESP boxes at the end of the main world pass, so translucent water
- * and everything else in the world has already been drawn underneath them.
+ * Draws ESP as a screen-space overlay on top of the world.
  *
- * <p>The geometry goes through the world render command queue together with the
- * current pose stack, exactly like the aurora. Writing into a bare
- * {@code MultiBufferSource} at this point in the pass would use the render
- * state's leftover transforms instead of the world-camera pose, which placed
- * every box somewhere off screen.</p>
+ * <p>Projecting the boxes ourselves and painting them with the GUI pipeline is
+ * deliberate: the world render pass gave this client a stale pose plus a
+ * hand-built shader pipeline, so nothing reached the screen. The GUI pipeline is
+ * already proven by the menus and the HUD, and screen coordinates are absolute
+ * pixels, so an outline can no longer be transformed into empty space.</p>
  */
 public final class EspRenderer {
-	private static boolean failed;
-	private static ClientLevel lastLevel;
+	private static final double MAX_DISTANCE = 160.0;
+	private static final int MAX_BOXES = 192;
+	private static final int MAX_TRACERS = 28;
+	private static final float NEAR_PLANE = 0.08F;
 
 	private EspRenderer() {
 	}
 
-	public static void render(WorldRenderContext context) {
+	public static void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.level == null || minecraft.player == null) {
-			return;
-		}
-
-		// A transient error during a world change should not disable ESP forever.
-		if (minecraft.level != lastLevel) {
-			lastLevel = minecraft.level;
-			failed = false;
-			EspRenderType.reset();
-		}
-		if (failed) {
 			return;
 		}
 
@@ -54,222 +47,297 @@ public final class EspRenderer {
 			return;
 		}
 
-		RenderType type = EspRenderType.get();
-		var queue = context.commandQueue();
-		PoseStack matrices = context.matrices();
-		if (type == null || queue == null || matrices == null) {
+		Camera camera = minecraft.gameRenderer.getMainCamera();
+		if (!camera.isInitialized()) {
 			return;
 		}
 
-		Vec3 camera = minecraft.gameRenderer.getMainCamera().position();
-		var forward = minecraft.gameRenderer.getMainCamera().forwardVector();
+		Projector projector = projector(minecraft, camera, graphics.guiWidth(), graphics.guiHeight(), deltaTracker);
+		if (projector == null) {
+			return;
+		}
 
-		queue.submitCustomGeometry(matrices, type, (pose, vertices) -> {
-			// This runs on the render thread while the queue is flushed, so a
-			// failure would take the client down; degrade to no ESP instead.
-			try {
-				if (storage) {
-					drawStorage(vertices, pose, camera, forward.x(), forward.y(), forward.z());
-				}
-				if (players) {
-					drawPlayers(vertices, pose, camera, forward.x(), forward.y(), forward.z(), minecraft);
-				}
-				if (vanish) {
-					drawVanish(vertices, pose, camera, forward.x(), forward.y(), forward.z());
-				}
-			} catch (RuntimeException exception) {
-				failed = true;
-				Kapy.LOGGER.warn("ESP rendering failed; disabling it for this world", exception);
-			}
-		});
+		Vec3 self = minecraft.player.position();
+		if (storage) {
+			drawStorage(graphics, projector, self);
+		}
+		if (players) {
+			drawPlayers(graphics, projector, minecraft);
+		}
+		if (vanish) {
+			drawVanish(graphics, projector);
+		}
 	}
 
-	private static void drawStorage(VertexConsumer vertices, PoseStack.Pose pose, Vec3 camera,
-			double forwardX, double forwardY, double forwardZ) {
+	private static Projector projector(Minecraft minecraft, Camera camera, int width, int height,
+			DeltaTracker deltaTracker) {
+		if (width <= 0 || height <= 0) {
+			return null;
+		}
+
+		Vector3fc source = camera.forwardVector();
+		Vector3f forward = new Vector3f(source.x(), source.y(), source.z());
+		if (forward.lengthSquared() < 1.0E-6F) {
+			return null;
+		}
+		forward.normalize();
+
+		// right = forward x worldUp, so screen +x points to the player's right.
+		Vector3f right = new Vector3f(forward).cross(0.0F, 1.0F, 0.0F);
+		if (right.lengthSquared() < 1.0E-6F) {
+			// Looking straight up or down: any horizontal axis is fine.
+			right.set(forward).cross(0.0F, 0.0F, 1.0F);
+		}
+		if (right.lengthSquared() < 1.0E-6F) {
+			return null;
+		}
+		right.normalize();
+
+		Vector3f up = new Vector3f(right).cross(forward).normalize();
+		float partialTick = deltaTracker == null ? 1.0F : deltaTracker.getGameTimeDeltaPartialTick(false);
+		Matrix4f projection = minecraft.gameRenderer.getProjectionMatrix(partialTick);
+		Vec3 position = camera.position();
+
+		return new Projector(right, up, forward, projection,
+				position.x, position.y, position.z, width, height);
+	}
+
+	private static void drawStorage(GuiGraphics graphics, Projector projector, Vec3 self) {
 		float thickness = Modules.STORAGE_ESP.thickness();
+		double maxDistance = MAX_DISTANCE * MAX_DISTANCE;
+		int drawn = 0;
+
 		for (StorageEspModule.Box box : Modules.STORAGE_ESP.boxes()) {
-			drawBox(vertices, pose, box.bounds(), camera, box.color(), thickness);
+			if (drawn >= MAX_BOXES) {
+				break;
+			}
+			AABB bounds = box.bounds();
+			double centerX = (bounds.minX + bounds.maxX) * 0.5;
+			double centerY = (bounds.minY + bounds.maxY) * 0.5;
+			double centerZ = (bounds.minZ + bounds.maxZ) * 0.5;
+			if (squaredDistance(self, centerX, centerY, centerZ) > maxDistance) {
+				continue;
+			}
+			drawBox(graphics, projector, bounds, box.color(), thickness);
+			drawn++;
 		}
 
 		if (Modules.STORAGE_ESP.tracers()) {
 			float tracerThickness = Modules.STORAGE_ESP.tracerThickness();
+			int tracers = 0;
 			for (StorageEspModule.Box box : Modules.STORAGE_ESP.tracerBoxes()) {
-				drawTracer(vertices, pose, box.bounds(), camera, forwardX, forwardY, forwardZ, box.color(), tracerThickness);
+				if (tracers >= MAX_TRACERS) {
+					break;
+				}
+				drawTracer(graphics, projector, box.bounds(), box.color(), tracerThickness);
+				tracers++;
 			}
 		}
 	}
 
-	private static void drawPlayers(VertexConsumer vertices, PoseStack.Pose pose, Vec3 camera,
-			double forwardX, double forwardY, double forwardZ, Minecraft minecraft) {
+	private static void drawPlayers(GuiGraphics graphics, Projector projector, Minecraft minecraft) {
 		int color = Modules.PLAYER_ESP.color();
 		float thickness = Modules.PLAYER_ESP.thickness();
 		boolean tracers = Modules.PLAYER_ESP.tracers();
 		float tracerThickness = Modules.PLAYER_ESP.tracerThickness();
+		double maxDistance = MAX_DISTANCE * MAX_DISTANCE;
 
 		for (AbstractClientPlayer player : minecraft.level.players()) {
 			if (player == minecraft.player) {
 				continue;
 			}
+			if (minecraft.player.distanceToSqr(player) > maxDistance) {
+				continue;
+			}
+
 			AABB box = player.getBoundingBox().inflate(0.02);
-			drawBox(vertices, pose, box, camera, color, thickness);
+			drawBox(graphics, projector, box, color, thickness);
 			if (tracers) {
-				drawTracer(vertices, pose, box, camera, forwardX, forwardY, forwardZ, color, tracerThickness);
+				drawTracer(graphics, projector, box, color, tracerThickness);
 			}
 		}
 	}
 
-	private static void drawVanish(VertexConsumer vertices, PoseStack.Pose pose, Vec3 camera,
-			double forwardX, double forwardY, double forwardZ) {
+	private static void drawVanish(GuiGraphics graphics, Projector projector) {
 		int color = Modules.ANTI_VANISH.color();
 		boolean boxes = Modules.ANTI_VANISH.showBoxes();
 		boolean tracers = Modules.ANTI_VANISH.tracers();
+
 		for (AABB box : Modules.ANTI_VANISH.boxes()) {
 			if (boxes) {
-				drawBox(vertices, pose, box, camera, color, 2.0F);
+				drawBox(graphics, projector, box, color, 2.0F);
 			}
 			if (tracers) {
-				drawTracer(vertices, pose, box, camera, forwardX, forwardY, forwardZ, color, 2.0F);
+				drawTracer(graphics, projector, box, color, 2.0F);
 			}
 		}
 	}
 
-	private static void drawBox(VertexConsumer vertices, PoseStack.Pose pose, AABB box, Vec3 camera,
-			int color, float pixels) {
-		double minX = box.minX - camera.x;
-		double minY = box.minY - camera.y;
-		double minZ = box.minZ - camera.z;
-		double maxX = box.maxX - camera.x;
-		double maxY = box.maxY - camera.y;
-		double maxZ = box.maxZ - camera.z;
+	private static void drawBox(GuiGraphics graphics, Projector projector, AABB box, int color, float thickness) {
+		float minX = Float.MAX_VALUE;
+		float minY = Float.MAX_VALUE;
+		float maxX = -Float.MAX_VALUE;
+		float maxY = -Float.MAX_VALUE;
+		int projected = 0;
+		float[] point = new float[2];
 
-		double centerX = (box.minX + box.maxX) * 0.5 - camera.x;
-		double centerY = (box.minY + box.maxY) * 0.5 - camera.y;
-		double centerZ = (box.minZ + box.maxZ) * 0.5 - camera.z;
-		double distance = Math.sqrt(centerX * centerX + centerY * centerY + centerZ * centerZ);
-		double half = worldThickness(distance, pixels) * 0.5;
+		for (int corner = 0; corner < 8; corner++) {
+			double x = (corner & 1) == 0 ? box.minX : box.maxX;
+			double y = (corner & 2) == 0 ? box.minY : box.maxY;
+			double z = (corner & 4) == 0 ? box.minZ : box.maxZ;
+			if (!projector.project(x, y, z, point)) {
+				continue;
+			}
+			minX = Math.min(minX, point[0]);
+			minY = Math.min(minY, point[1]);
+			maxX = Math.max(maxX, point[0]);
+			maxY = Math.max(maxY, point[1]);
+			projected++;
+		}
 
-		// Four edges along each axis.
-		edgeX(vertices, pose, minX, maxX, minY, minZ, half, color);
-		edgeX(vertices, pose, minX, maxX, minY, maxZ, half, color);
-		edgeX(vertices, pose, minX, maxX, maxY, minZ, half, color);
-		edgeX(vertices, pose, minX, maxX, maxY, maxZ, half, color);
-		edgeY(vertices, pose, minY, maxY, minX, minZ, half, color);
-		edgeY(vertices, pose, minY, maxY, minX, maxZ, half, color);
-		edgeY(vertices, pose, minY, maxY, maxX, minZ, half, color);
-		edgeY(vertices, pose, minY, maxY, maxX, maxZ, half, color);
-		edgeZ(vertices, pose, minZ, maxZ, minX, minY, half, color);
-		edgeZ(vertices, pose, minZ, maxZ, minX, maxY, half, color);
-		edgeZ(vertices, pose, minZ, maxZ, maxX, minY, half, color);
-		edgeZ(vertices, pose, minZ, maxZ, maxX, maxY, half, color);
-	}
-
-	/**
-	 * Draws a camera-facing ribbon from the crosshair (a point on the view axis)
-	 * to the centre of the box. Both ends use a distance-scaled width so the line
-	 * keeps the configured on-screen thickness.
-	 */
-	private static void drawTracer(VertexConsumer vertices, PoseStack.Pose pose, AABB box, Vec3 camera,
-			double forwardX, double forwardY, double forwardZ, int color, float pixels) {
-		double endX = (box.minX + box.maxX) * 0.5 - camera.x;
-		double endY = (box.minY + box.maxY) * 0.5 - camera.y;
-		double endZ = (box.minZ + box.maxZ) * 0.5 - camera.z;
-		double startX = forwardX * 0.4;
-		double startY = forwardY * 0.4;
-		double startZ = forwardZ * 0.4;
-
-		double dirX = endX - startX;
-		double dirY = endY - startY;
-		double dirZ = endZ - startZ;
-		double length = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
-		if (length < 0.05) {
+		// A box half behind the camera would project to nonsense; skip it.
+		if (projected < 4) {
 			return;
 		}
 
-		// Ribbon normal points at the camera, so the quad is seen face-on.
-		double midX = (startX + endX) * 0.5;
-		double midY = (startY + endY) * 0.5;
-		double midZ = (startZ + endZ) * 0.5;
-		double sideX = dirY * -midZ - dirZ * -midY;
-		double sideY = dirZ * -midX - dirX * -midZ;
-		double sideZ = dirX * -midY - dirY * -midX;
-		double sideLength = Math.sqrt(sideX * sideX + sideY * sideY + sideZ * sideZ);
-
-		if (sideLength < 1.0E-4) {
-			// Looking straight down the tracer: use "up" as the fallback plane.
-			sideX = -dirZ;
-			sideY = 0.0;
-			sideZ = dirX;
-			sideLength = Math.sqrt(sideX * sideX + sideZ * sideZ);
-			if (sideLength < 1.0E-4) {
-				return;
-			}
+		int x0 = clampX((int) minX, projector.width());
+		int x1 = clampX((int) maxX, projector.width());
+		int y0 = clampY((int) minY, projector.height());
+		int y1 = clampY((int) maxY, projector.height());
+		int width = x1 - x0;
+		int height = y1 - y0;
+		if (width < 1 || height < 1) {
+			return;
 		}
 
-		double startDistance = Math.sqrt(startX * startX + startY * startY + startZ * startZ);
-		double endDistance = Math.sqrt(endX * endX + endY * endY + endZ * endZ);
-		double startHalf = worldThickness(startDistance, pixels) * 0.5;
-		double endHalf = worldThickness(endDistance, pixels) * 0.5;
-		double normalX = sideX / sideLength;
-		double normalY = sideY / sideLength;
-		double normalZ = sideZ / sideLength;
+		// Corners behind the camera clamp to the screen edge, which can stretch
+		// a nearby box into a full-screen tint instead of an outline.
+		long area = (long) width * (long) height;
+		long screen = (long) projector.width() * (long) projector.height();
+		if (screen > 0 && area > screen * 65L / 100L) {
+			return;
+		}
 
-		quad(vertices, pose,
-				startX + normalX * startHalf, startY + normalY * startHalf, startZ + normalZ * startHalf,
-				endX + normalX * endHalf, endY + normalY * endHalf, endZ + normalZ * endHalf,
-				endX - normalX * endHalf, endY - normalY * endHalf, endZ - normalZ * endHalf,
-				startX - normalX * startHalf, startY - normalY * startHalf, startZ - normalZ * startHalf,
-				color);
+		graphics.fill(x0, y0, x1, y1, withAlpha(color, 26));
+		graphics.renderOutline(x0, y0, width, height, withAlpha(color, 185));
+
+		int arm = Math.max(3, Math.min(12, Math.min(width, height) / 3));
+		int edge = Math.max(1, Math.round(thickness));
+		int solid = withAlpha(color, 245);
+		bracket(graphics, x0, y0, 1, 1, arm, edge, solid);
+		bracket(graphics, x1, y0, -1, 1, arm, edge, solid);
+		bracket(graphics, x0, y1, 1, -1, arm, edge, solid);
+		bracket(graphics, x1, y1, -1, -1, arm, edge, solid);
 	}
 
-	private static void edgeX(VertexConsumer vertices, PoseStack.Pose pose, double x0, double x1, double y, double z,
-			double half, int color) {
-		cuboid(vertices, pose, x0, y - half, z - half, x1, y + half, z + half, color);
+	private static void bracket(GuiGraphics graphics, int x, int y, int dx, int dy, int arm, int thickness, int color) {
+		int horizontalStart = Math.min(x, x + dx * arm);
+		int horizontalEnd = Math.max(x, x + dx * arm);
+		int horizontalY = dy > 0 ? y : y - thickness + 1;
+		graphics.fill(horizontalStart, horizontalY, horizontalEnd, horizontalY + thickness, color);
+
+		int verticalStart = Math.min(y, y + dy * arm);
+		int verticalEnd = Math.max(y, y + dy * arm);
+		int verticalX = dx > 0 ? x : x - thickness + 1;
+		graphics.fill(verticalX, verticalStart, verticalX + thickness, verticalEnd, color);
 	}
 
-	private static void edgeY(VertexConsumer vertices, PoseStack.Pose pose, double y0, double y1, double x, double z,
-			double half, int color) {
-		cuboid(vertices, pose, x - half, y0, z - half, x + half, y1, z + half, color);
-	}
+	private static void drawTracer(GuiGraphics graphics, Projector projector, AABB box, int color, float thickness) {
+		float[] target = new float[2];
+		boolean visible = projector.project(
+				(box.minX + box.maxX) * 0.5,
+				(box.minY + box.maxY) * 0.5,
+				(box.minZ + box.maxZ) * 0.5,
+				target);
+		if (!visible) {
+			return;
+		}
 
-	private static void edgeZ(VertexConsumer vertices, PoseStack.Pose pose, double z0, double z1, double x, double y,
-			double half, int color) {
-		cuboid(vertices, pose, x - half, y - half, z0, x + half, y + half, z1, color);
-	}
+		// Tracers only belong to boxes the overlay actually draws.
+		double distance = Math.sqrt(squaredDistance(projector, box));
+		if (distance > MAX_DISTANCE) {
+			return;
+		}
 
-	private static void cuboid(VertexConsumer vertices, PoseStack.Pose pose, double x0, double y0, double z0,
-			double x1, double y1, double z1, int color) {
-		quad(vertices, pose, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0, color);
-		quad(vertices, pose, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, color);
-		quad(vertices, pose, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, color);
-		quad(vertices, pose, x0, y0, z1, x0, y1, z1, x1, y1, z1, x1, y0, z1, color);
-		quad(vertices, pose, x0, y0, z0, x0, y0, z1, x1, y0, z1, x1, y0, z0, color);
-		quad(vertices, pose, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, color);
-	}
-
-	private static void quad(VertexConsumer vertices, PoseStack.Pose pose,
-			double x0, double y0, double z0,
-			double x1, double y1, double z1,
-			double x2, double y2, double z2,
-			double x3, double y3, double z3, int color) {
-		vertex(vertices, pose, x0, y0, z0, color);
-		vertex(vertices, pose, x1, y1, z1, color);
-		vertex(vertices, pose, x2, y2, z2, color);
-		vertex(vertices, pose, x3, y3, z3, color);
-	}
-
-	private static void vertex(VertexConsumer vertices, PoseStack.Pose pose, double x, double y, double z, int color) {
-		vertices.addVertex(pose, (float) x, (float) y, (float) z).setColor(color);
+		// Tracers start on the crosshair, dead centre of the screen. The anchor is
+		// a fixed pixel, so view bobbing can never drag it around.
+		line(graphics, projector.width() * 0.5F, projector.height() * 0.5F,
+				target[0], target[1], thickness, withAlpha(color, 235));
 	}
 
 	/**
-	 * Converts the configured pixel-like thickness to world units for the
-	 * distance of the box, so the outline keeps a steady on-screen width.
+	 * A thick line painted as short fills. Steps are capped so a full screen of
+	 * tracers stays cheap.
 	 */
-	private static double worldThickness(double distance, float pixels) {
-		Minecraft minecraft = Minecraft.getInstance();
-		double fov = Math.toRadians(minecraft.options.fov().get());
-		double screenHeight = Math.max(1.0, minecraft.getWindow().getHeight());
-		double thickness = pixels * 2.0 * Math.max(0.05, distance) * Math.tan(fov * 0.5) / screenHeight;
-		return Math.max(1.0E-5, thickness);
+	private static void line(GuiGraphics graphics, float x0, float y0, float x1, float y1,
+			float thickness, int color) {
+		int steps = (int) Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 3.0);
+		steps = Math.max(1, Math.min(steps, 220));
+		int edge = Math.max(1, Math.round(thickness));
+
+		for (int step = 0; step <= steps; step++) {
+			float amount = step / (float) steps;
+			int x = Math.round(x0 + (x1 - x0) * amount);
+			int y = Math.round(y0 + (y1 - y0) * amount);
+			graphics.fill(x, y, x + edge, y + edge, color);
+		}
+	}
+
+	private static double squaredDistance(Projector projector, AABB box) {
+		double dx = (box.minX + box.maxX) * 0.5 - projector.cameraX;
+		double dy = (box.minY + box.maxY) * 0.5 - projector.cameraY;
+		double dz = (box.minZ + box.maxZ) * 0.5 - projector.cameraZ;
+		return dx * dx + dy * dy + dz * dz;
+	}
+
+	private static int withAlpha(int color, int alpha) {
+		int clamped = Math.max(0, Math.min(255, alpha));
+		return (clamped << 24) | (color & 0xFFFFFF);
+	}
+
+	private static int clampX(int value, int width) {
+		return Math.max(0, Math.min(width, value));
+	}
+
+	private static int clampY(int value, int height) {
+		return Math.max(0, Math.min(height, value));
+	}
+
+	private static double squaredDistance(Vec3 from, double x, double y, double z) {
+		double dx = from.x - x;
+		double dy = from.y - y;
+		double dz = from.z - z;
+		return dx * dx + dy * dy + dz * dz;
+	}
+
+	private record Projector(Vector3f right, Vector3f up, Vector3f forward, Matrix4f projection,
+			double cameraX, double cameraY, double cameraZ, int width, int height) {
+		private boolean project(double x, double y, double z, float[] out) {
+			double dx = x - this.cameraX;
+			double dy = y - this.cameraY;
+			double dz = z - this.cameraZ;
+
+			double viewX = dx * this.right.x + dy * this.right.y + dz * this.right.z;
+			double viewY = dx * this.up.x + dy * this.up.y + dz * this.up.z;
+			double viewZ = dx * this.forward.x + dy * this.forward.y + dz * this.forward.z;
+			if (viewZ <= NEAR_PLANE) {
+				return false;
+			}
+
+			Vector4f clip = this.projection.transform(new Vector4f((float) viewX, (float) viewY, (float) -viewZ, 1.0F));
+			if (clip.w <= 1.0E-4F) {
+				return false;
+			}
+
+			float ndcX = clip.x / clip.w;
+			float ndcY = clip.y / clip.w;
+			if (!Float.isFinite(ndcX) || !Float.isFinite(ndcY)) {
+				return false;
+			}
+
+			out[0] = (float) ((ndcX * 0.5F + 0.5F) * this.width);
+			out[1] = (float) ((0.5F - ndcY * 0.5F) * this.height);
+			return true;
+		}
 	}
 }

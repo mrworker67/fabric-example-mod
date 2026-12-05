@@ -2,13 +2,14 @@ package com.kapy.client.module.modules;
 
 import com.kapy.client.antivanish.GuardianAlert;
 import com.kapy.client.gui.KapyCategory;
+import com.kapy.client.module.Modules;
 import com.kapy.client.gui.KapyScreen;
 import com.kapy.client.module.KapyModule;
 import com.kapy.client.module.setting.BooleanSetting;
 import com.kapy.client.module.setting.ButtonSetting;
 import com.kapy.client.module.setting.ColorSetting;
+import com.kapy.client.module.setting.NameListSetting;
 import com.kapy.client.module.setting.NumberSetting;
-import com.kapy.client.module.setting.TextSetting;
 import com.mojang.datafixers.util.Either;
 
 import net.minecraft.client.Minecraft;
@@ -60,7 +61,7 @@ public class AntiVanishModule extends KapyModule {
 	private static final long EVIDENCE_GRACE_MS = 1_000L;
 	private static final int ALERT_SCORE = 45;
 
-	public final TextSetting faceName = this.register(new TextSetting("face_name", "Face name", "", 16));
+	public final NameListSetting faceNames = this.register(new NameListSetting("face_name", "Guardian faces", 256));
 	public final ButtonSetting alertTest = this.register(new ButtonSetting("alert_test", "Alert test", this::testAlert));
 	public final NumberSetting range = this.register(new NumberSetting("range", "Detect range", 64.0, 8.0, 128.0, 8.0));
 	public final BooleanSetting jumpscare = this.register(new BooleanSetting("jumpscare", "Guardian jumpscare", true));
@@ -117,8 +118,9 @@ public class AntiVanishModule extends KapyModule {
 		}
 
 		// Keep the module quiet while disabled, but keep tracking player info
-		// in the packet handlers so enabling it mid-session is safe.
-		if (!this.isEnabled()) {
+		// in the packet handlers so enabling it mid-session is safe - and so the
+		// staff list can still show vanished players while this module is off.
+		if (!this.tracking()) {
 			this.clearWorldState();
 			return;
 		}
@@ -229,7 +231,7 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	public void onAddEntity(ClientboundAddEntityPacket packet) {
-		if (!this.isEnabled() || packet.getType() != EntityType.PLAYER) {
+		if (!this.tracking() || packet.getType() != EntityType.PLAYER) {
 			return;
 		}
 
@@ -246,7 +248,7 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	public void onRemoveEntities(ClientboundRemoveEntitiesPacket packet) {
-		if (!this.isEnabled()) {
+		if (!this.tracking()) {
 			return;
 		}
 
@@ -291,7 +293,7 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	public void onBlockEvent(ClientboundBlockEventPacket packet) {
-		if (!this.isEnabled() || packet.getB0() != 1 || packet.getB1() <= 0) {
+		if (!this.tracking() || packet.getB0() != 1 || packet.getB1() <= 0) {
 			// Chest, barrel and shulker lids use event 1 with the new open count.
 			// A count of 0 is a close event, which says nothing about who was there.
 			return;
@@ -307,7 +309,7 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	public void onBlockUpdate(ClientboundBlockUpdatePacket packet) {
-		if (!this.isEnabled()) {
+		if (!this.tracking()) {
 			return;
 		}
 
@@ -350,7 +352,7 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	public void onPlayerTeam(ClientboundSetPlayerTeamPacket packet) {
-		if (!this.isEnabled() || !this.tabReady || packet.getPlayers().isEmpty()) {
+		if (!this.tracking() || !this.tabReady || packet.getPlayers().isEmpty()) {
 			return;
 		}
 
@@ -376,7 +378,7 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	public void onWaypoint(ClientboundTrackedWaypointPacket packet) {
-		if (!this.isEnabled()) {
+		if (!this.tracking()) {
 			return;
 		}
 
@@ -423,7 +425,7 @@ public class AntiVanishModule extends KapyModule {
 	 */
 	private void testAlert() {
 		Minecraft minecraft = Minecraft.getInstance();
-		String face = this.faceName.value().trim();
+		String face = this.faceNames.random();
 		if (face.isEmpty() && minecraft.player != null) {
 			face = minecraft.player.getName().getString();
 		}
@@ -433,6 +435,52 @@ public class AntiVanishModule extends KapyModule {
 		}
 
 		GuardianAlert.show(face, face, true);
+	}
+
+	public record VanishedPlayer(UUID id, String name, double distance) {
+	}
+
+	/**
+	 * Hidden players with enough evidence to be called vanished. The staff list
+	 * renders these as red rows.
+	 */
+	public List<VanishedPlayer> vanished() {
+		Minecraft minecraft = Minecraft.getInstance();
+		List<VanishedPlayer> found = new ArrayList<>();
+		if (minecraft.player == null) {
+			return found;
+		}
+
+		double range = this.range.value();
+		for (Trace trace : this.traces.values()) {
+			if (this.listedPlayers.contains(trace.id) || trace.score < ALERT_SCORE || !trace.activity) {
+				continue;
+			}
+
+			double distance = -1.0;
+			if (trace.pos != null) {
+				distance = Math.sqrt(squaredDistance(minecraft.player.position(), trace.pos));
+			} else if (trace.waypointDistance >= 0.0) {
+				distance = trace.waypointDistance;
+			}
+
+			if (distance < 0.0 || distance > range) {
+				continue;
+			}
+			found.add(new VanishedPlayer(trace.id, trace.name.isEmpty() ? "unknown" : trace.name, distance));
+		}
+		return found;
+	}
+
+	/**
+	 * True when another module needs the tracker alive while this one is off.
+	 */
+	public boolean tracksVanished() {
+		return Modules.STAFF_LIST.isEnabled() && Modules.STAFF_LIST.tracksVanished();
+	}
+
+	private boolean tracking() {
+		return this.isEnabled() || this.tracksVanished();
 	}
 
 	public List<AABB> boxes() {
@@ -492,6 +540,11 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	private void evaluateAlerts(Minecraft minecraft, long now) {
+		// Tracking may be running only for the staff list; no alerts then.
+		if (!this.isEnabled()) {
+			return;
+		}
+
 		LocalPlayer self = minecraft.player;
 		if (self == null) {
 			return;
@@ -524,7 +577,10 @@ public class AntiVanishModule extends KapyModule {
 			}
 
 			if (this.jumpscare.value() && now - trace.lastAlertAt > 15_000L) {
-				String face = this.faceName.value().isEmpty() ? name : this.faceName.value();
+				String face = this.faceNames.random();
+				if (face.isEmpty()) {
+					face = name;
+				}
 				if (GuardianAlert.show(name, face, this.alertSound.value())) {
 					trace.lastAlertAt = now;
 				}
@@ -564,7 +620,7 @@ public class AntiVanishModule extends KapyModule {
 	}
 
 	private void noteEntity(int entityId, int weight, boolean activityEvidence) {
-		if (!this.isEnabled()) {
+		if (!this.tracking()) {
 			return;
 		}
 

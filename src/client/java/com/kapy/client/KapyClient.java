@@ -59,7 +59,10 @@ public class KapyClient implements ClientModInitializer {
 		});
 
 		WorldRenderEvents.BEFORE_ENTITIES.register(AuroraSkyRenderer::render);
-		WorldRenderEvents.END_MAIN.register(EspRenderer::render);
+
+		// ESP is projected in screen space and painted with the GUI pipeline. The
+		// world pass never displayed it, and this path cannot lose its transform.
+		HudElementRegistry.addFirst(Kapy.id("esp"), (graphics, deltaTracker) -> EspRenderer.render(graphics, deltaTracker));
 		HudElementRegistry.addLast(Kapy.id("hud"), (graphics, deltaTracker) -> HudRenderer.render(graphics));
 
 		Kapy.LOGGER.info("{} ready - press Right Shift to open the interface", Kapy.NAME);

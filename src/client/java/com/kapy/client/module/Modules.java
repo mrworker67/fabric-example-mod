@@ -14,6 +14,7 @@ import com.kapy.client.module.modules.ItemPhysicsModule;
 import com.kapy.client.module.modules.KeystrokesModule;
 import com.kapy.client.module.modules.PingModule;
 import com.kapy.client.module.modules.PlayerEspModule;
+import com.kapy.client.module.modules.StaffListModule;
 import com.kapy.client.module.modules.StorageEspModule;
 import com.kapy.client.module.modules.ViewmodelModule;
 import com.kapy.client.module.modules.ZoomModule;
@@ -32,6 +33,7 @@ public final class Modules {
 	public static final StorageEspModule STORAGE_ESP = new StorageEspModule();
 	public static final PlayerEspModule PLAYER_ESP = new PlayerEspModule();
 	public static final AntiVanishModule ANTI_VANISH = new AntiVanishModule();
+	public static final StaffListModule STAFF_LIST = new StaffListModule();
 
 	public static final CpsModule CPS = new CpsModule();
 	public static final FpsModule FPS = new FpsModule();
@@ -51,6 +53,7 @@ public final class Modules {
 			STORAGE_ESP,
 			PLAYER_ESP,
 			ANTI_VANISH,
+			STAFF_LIST,
 			CPS,
 			FPS,
 			PING,
@@ -63,7 +66,8 @@ public final class Modules {
 			FPS,
 			PING,
 			COORDINATES,
-			KEYSTROKES
+			KEYSTROKES,
+			STAFF_LIST
 	);
 
 	private Modules() {

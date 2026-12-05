@@ -24,11 +24,12 @@ public final class HudRenderer {
 	public static final int LINE_HEIGHT = 9;
 	public static final int VALUE_ROW = LABEL_HEIGHT + ROW_GAP;
 
-	private static final int SHADOW = 0x33000000;
-	private static final int BORDER = 0xFF23232A;
-	private static final int FILL = 0xF20A0A0C;
-	private static final int SHEEN = 0x1AFFFFFF;
-	private static final int ACCENT = 0xFF3A3A44;
+	private static final int SHADOW = 0x3A000000;
+	private static final int BORDER = 0xFF1B1B23;
+	private static final int FILL = 0xF20B0B0F;
+	private static final int SHEEN = 0x1CFFFFFF;
+	private static final int ACCENT = 0x00F4F4F6;
+	private static final int ACCENT_MID = 0x7AF4F4F6;
 
 	private HudRenderer() {
 	}
@@ -46,6 +47,14 @@ public final class HudRenderer {
 
 	public static Layout layout(HudModule module, int screenWidth, int screenHeight) {
 		float scale = module.scale.value().floatValue();
+		int baseWidth = Math.max(1, module.contentWidth() + PAD_X * 2);
+		int baseHeight = Math.max(1, module.contentHeight() + PAD_Y * 2);
+
+		// Never let a card grow past the screen: a long staff list or a large
+		// scale setting shrinks to fit instead of running off the edge.
+		float fit = Math.min(screenWidth / (float) baseWidth, screenHeight / (float) baseHeight);
+		scale = Math.min(scale, Math.max(0.4F, fit * 0.97F));
+
 		int width = Math.round(module.contentWidth() * scale) + Math.round(PAD_X * 2.0F * scale);
 		int height = Math.round(module.contentHeight() * scale) + Math.round(PAD_Y * 2.0F * scale);
 		int freeX = Math.max(0, screenWidth - width);
@@ -70,7 +79,7 @@ public final class HudRenderer {
 
 	public static Layout draw(GuiGraphics graphics, HudModule module, int screenWidth, int screenHeight) {
 		Layout layout = layout(module, screenWidth, screenHeight);
-		if (module.background.value()) {
+		if (module.background.value() && !module.customBackground()) {
 			drawCard(graphics, layout);
 		}
 
@@ -91,14 +100,24 @@ public final class HudRenderer {
 		int y = layout.y();
 		int width = layout.width();
 		int height = layout.height();
+		if (width < 6 || height < 6) {
+			return;
+		}
 
-		KapyTheme.roundedRect(graphics, x + 1, y + 2, width, height, 6, SHADOW);
-		KapyTheme.roundedRect(graphics, x, y, width, height, 6, BORDER);
-		KapyTheme.roundedRect(graphics, x + 1, y + 1, width - 2, height - 2, 5, FILL);
+		KapyTheme.roundedRect(graphics, x + 1, y + 3, width, height, 7, SHADOW);
+		KapyTheme.roundedRect(graphics, x, y, width, height, 7, BORDER);
+		KapyTheme.roundedRect(graphics, x + 1, y + 1, width - 2, height - 2, 6, FILL);
 
+		// A soft gradient toward the bottom gives the flat panel depth without a
+		// shader, and the accent strip fades in and out vertically.
+		int gradient = Math.max(6, height / 2);
+		graphics.fillGradient(x + 2, y + height - gradient, x + width - 2, y + height - 2,
+				0x00000000, 0x38000000);
 		graphics.fill(x + 5, y + 1, x + width - 5, y + 2, SHEEN);
-		if (height > 14) {
-			graphics.fill(x + 2, y + 4, x + 3, y + height - 4, ACCENT);
+
+		if (height > 16) {
+			graphics.fillGradient(x + 2, y + 5, x + 4, y + height / 2, ACCENT, ACCENT_MID);
+			graphics.fillGradient(x + 2, y + height / 2, x + 4, y + height - 6, ACCENT_MID, ACCENT);
 		}
 	}
 
@@ -113,7 +132,7 @@ public final class HudRenderer {
 	}
 
 	public static void label(GuiGraphics graphics, String text, int x, int y) {
-		KapyTheme.trackedText(graphics, Minecraft.getInstance().font, text, x, y, KapyTheme.TEXT_DIM, 1);
+		KapyTheme.trackedText(graphics, Minecraft.getInstance().font, text, x, y, KapyTheme.TEXT_MUTED, 1);
 	}
 
 	/**
