@@ -2,6 +2,7 @@ package com.kapy.client.mixin;
 
 import com.kapy.client.module.Modules;
 import com.kapy.client.module.modules.ZoomModule;
+import com.kapy.client.render.WorldProjection;
 import com.mojang.blaze3d.vertex.PoseStack;
 
 import net.minecraft.client.Camera;
@@ -14,6 +15,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(GameRenderer.class)
@@ -26,6 +28,15 @@ public class GameRendererMixin {
 				info.setReturnValue(info.getReturnValue() * multiplier);
 			}
 		}
+	}
+
+	/**
+	 * Keeps a copy of the projection matrix the level is rendered with, so the
+	 * screen-space ESP can align its boxes without guessing the field of view.
+	 */
+	@Inject(method = "getProjectionMatrix(F)Lorg/joml/Matrix4f;", at = @At("RETURN"))
+	private void kapy$captureProjection(float fovDegrees, CallbackInfoReturnable<Matrix4f> info) {
+		WorldProjection.capture(info.getReturnValue());
 	}
 
 	/**

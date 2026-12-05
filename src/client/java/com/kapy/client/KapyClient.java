@@ -1,6 +1,7 @@
 package com.kapy.client;
 
 import com.kapy.Kapy;
+import com.kapy.client.antivanish.GuardianAlert;
 import com.kapy.client.gui.KapyScreen;
 import com.kapy.client.hud.HudRenderer;
 import com.kapy.client.module.ModuleManager;
@@ -62,8 +63,11 @@ public class KapyClient implements ClientModInitializer {
 
 		// ESP is projected in screen space and painted with the GUI pipeline. The
 		// world pass never displayed it, and this path cannot lose its transform.
-		HudElementRegistry.addFirst(Kapy.id("esp"), (graphics, deltaTracker) -> EspRenderer.render(graphics, deltaTracker));
+		HudElementRegistry.addFirst(Kapy.id("esp"), (graphics, deltaTracker) -> EspRenderer.render(graphics));
 		HudElementRegistry.addLast(Kapy.id("hud"), (graphics, deltaTracker) -> HudRenderer.render(graphics));
+		// Registered after the HUD so the guardian alert is drawn over the cards,
+		// not stacked underneath them.
+		HudElementRegistry.addLast(Kapy.id("guardian_alert"), (graphics, deltaTracker) -> GuardianAlert.render(graphics));
 
 		Kapy.LOGGER.info("{} ready - press Right Shift to open the interface", Kapy.NAME);
 	}

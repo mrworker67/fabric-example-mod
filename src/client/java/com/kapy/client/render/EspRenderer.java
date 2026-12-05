@@ -4,7 +4,6 @@ import com.kapy.client.module.Modules;
 import com.kapy.client.module.modules.StorageEspModule;
 
 import net.minecraft.client.Camera;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -34,7 +33,7 @@ public final class EspRenderer {
 	private EspRenderer() {
 	}
 
-	public static void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
+	public static void render(GuiGraphics graphics) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.level == null || minecraft.player == null) {
 			return;
@@ -52,7 +51,7 @@ public final class EspRenderer {
 			return;
 		}
 
-		Projector projector = projector(minecraft, camera, graphics.guiWidth(), graphics.guiHeight(), deltaTracker);
+		Projector projector = projector(minecraft, camera, graphics.guiWidth(), graphics.guiHeight());
 		if (projector == null) {
 			return;
 		}
@@ -69,8 +68,7 @@ public final class EspRenderer {
 		}
 	}
 
-	private static Projector projector(Minecraft minecraft, Camera camera, int width, int height,
-			DeltaTracker deltaTracker) {
+	private static Projector projector(Minecraft minecraft, Camera camera, int width, int height) {
 		if (width <= 0 || height <= 0) {
 			return null;
 		}
@@ -94,8 +92,16 @@ public final class EspRenderer {
 		right.normalize();
 
 		Vector3f up = new Vector3f(right).cross(forward).normalize();
-		float partialTick = deltaTracker == null ? 1.0F : deltaTracker.getGameTimeDeltaPartialTick(false);
-		Matrix4f projection = minecraft.gameRenderer.getProjectionMatrix(partialTick);
+
+		// Use the exact matrix the level was drawn with. Rebuilding it needs the
+		// current FOV, and getProjectionMatrix(float) takes degrees, not a partial
+		// tick, which used to squeeze every box into a ~1 degree cone.
+		Matrix4f projection = WorldProjection.matrix();
+		if (projection == null) {
+			float fov = minecraft.options.fov().get().floatValue();
+			projection = new Matrix4f().perspective((float) Math.toRadians(fov),
+					width / (float) height, 0.05F, 1000.0F);
+		}
 		Vec3 position = camera.position();
 
 		return new Projector(right, up, forward, projection,

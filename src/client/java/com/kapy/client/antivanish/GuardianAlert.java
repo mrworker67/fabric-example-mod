@@ -82,8 +82,9 @@ public final class GuardianAlert {
 		float leave = smooth(clamp((1.0F - progress) / 0.20F));
 		float alpha = Math.min(appear, leave);
 
-		// Backdrop: near-black, tinted red.
-		graphics.fill(0, 0, width, height, argb(alpha * 0.80F, 0x060002));
+		// Backdrop: near-black, tinted red. Opaque enough that HUD cards do not
+		// show through and compete with the alert.
+		graphics.fill(0, 0, width, height, argb(alpha * 0.94F, 0x060002));
 
 		// Pulsing vignette.
 		float pulse = 0.5F + 0.5F * (float) Math.sin(elapsed * 0.012);
