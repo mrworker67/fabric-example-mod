@@ -2,6 +2,7 @@ package com.kapy.client.module.modules;
 
 import com.kapy.client.antivanish.GuardianAlert;
 import com.kapy.client.gui.KapyCategory;
+import com.kapy.client.module.ModuleManager;
 import com.kapy.client.module.Modules;
 import com.kapy.client.gui.KapyScreen;
 import com.kapy.client.module.KapyModule;
@@ -10,6 +11,7 @@ import com.kapy.client.module.setting.ButtonSetting;
 import com.kapy.client.module.setting.ColorSetting;
 import com.kapy.client.module.setting.NameListSetting;
 import com.kapy.client.module.setting.NumberSetting;
+import com.kapy.client.staff.StaffDirectory;
 import com.mojang.datafixers.util.Either;
 
 import net.minecraft.client.Minecraft;
@@ -62,6 +64,8 @@ public class AntiVanishModule extends KapyModule {
 	private static final int ALERT_SCORE = 45;
 
 	public final NameListSetting faceNames = this.register(new NameListSetting("face_name", "Guardian faces", 256));
+	public final NameListSetting admins = this.register(new NameListSetting("admins", "Admins", 256));
+	public final BooleanSetting adminDetector = this.register(new BooleanSetting("admin_detector", "Admins detector", true));
 	public final ButtonSetting alertTest = this.register(new ButtonSetting("alert_test", "Alert test", this::testAlert));
 	public final NumberSetting range = this.register(new NumberSetting("range", "Detect range", 64.0, 8.0, 128.0, 8.0));
 	public final BooleanSetting jumpscare = this.register(new BooleanSetting("jumpscare", "Guardian jumpscare", true));
@@ -89,6 +93,7 @@ public class AntiVanishModule extends KapyModule {
 	private long lastAnonymousAt;
 	private int anonymousScore;
 	private boolean tabReady;
+	private int adminSyncTimer;
 
 	public AntiVanishModule() {
 		super(KapyCategory.DONUTSMP, "anti_vanish", "AntiVanish",
@@ -115,6 +120,14 @@ public class AntiVanishModule extends KapyModule {
 			this.clearWorldState();
 			this.lastLevel = minecraft.level;
 			this.lastTickAt = 0L;
+			this.adminSyncTimer = 0;
+		}
+
+		// Share the Staff List detector: detected admins are mirrored into this
+		// module's "Admins" panel too, so both lists match.
+		if (this.isEnabled() && this.adminDetector.value() && --this.adminSyncTimer <= 0) {
+			this.adminSyncTimer = 40;
+			this.syncDetectedAdmins();
 		}
 
 		// Keep the module quiet while disabled, but keep tracking player info
@@ -487,6 +500,22 @@ public class AntiVanishModule extends KapyModule {
 		return this.boxList;
 	}
 
+	/**
+	 * Copies the shared detector's results into the "Admins" panel. Names stay
+	 * there after a player vanishes from tab, so detection remains reliable.
+	 */
+	private void syncDetectedAdmins() {
+		List<String> detected = StaffDirectory.onlineAdmins(this.admins.names(),
+				Modules.STAFF_LIST.keywords.names(), true);
+		boolean changed = false;
+		for (String name : detected) {
+			changed |= this.admins.add(name);
+		}
+		if (changed) {
+			ModuleManager.save();
+		}
+	}
+
 	public int color() {
 		return this.color.value();
 	}
@@ -776,6 +805,7 @@ public class AntiVanishModule extends KapyModule {
 		this.tabReady = false;
 		this.settleUntil = 0L;
 		this.lastTickAt = 0L;
+		this.adminSyncTimer = 0;
 	}
 
 	/**

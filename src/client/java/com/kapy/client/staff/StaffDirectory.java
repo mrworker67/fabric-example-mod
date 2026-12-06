@@ -30,7 +30,7 @@ import java.util.UUID;
  * name. Media and content-creator ranks are deliberately not in the table.</p>
  */
 public final class StaffDirectory {
-	/** Manual entries always sort above detected ranks. */
+	/** Manual entries with no detected tag sort above every real rank. */
 	public static final int MANUAL_RANK = 200;
 
 	private static final int UNKNOWN_KEYWORD_WEIGHT = 55;
@@ -109,14 +109,13 @@ public final class StaffDirectory {
 			}
 
 			boolean manual = containsName(manualNames, name);
-			int rank = manual ? MANUAL_RANK : 0;
-			if (detectRanks) {
-				int detected = detectRank(info, ranks);
-				if (detected > 0) {
-					this.rememberedRanks.put(id, detected);
-					rank = Math.max(rank, detected);
-				}
+			int detected = detectRanks ? detectRank(info, ranks) : 0;
+			if (detected > 0) {
+				this.rememberedRanks.put(id, detected);
 			}
+			// Detected rank wins so auto-filled admin names keep their real order
+			// (owner above admin above helper) instead of all tying at the top.
+			int rank = detected > 0 ? detected : (manual ? MANUAL_RANK : 0);
 
 			if (rank <= 0) {
 				continue;
@@ -131,9 +130,9 @@ public final class StaffDirectory {
 					continue;
 				}
 
-				int rank = containsName(manualNames, ghost.name())
-						? MANUAL_RANK
-						: this.rememberedRanks.getOrDefault(ghost.id(), 0);
+				int remembered = this.rememberedRanks.getOrDefault(ghost.id(), 0);
+				int rank = remembered > 0 ? remembered
+						: (containsName(manualNames, ghost.name()) ? MANUAL_RANK : 0);
 				if (rank <= 0) {
 					continue;
 				}
@@ -153,6 +152,43 @@ public final class StaffDirectory {
 			found = new ArrayList<>(found.subList(0, Math.max(0, maxRows)));
 		}
 		return List.copyOf(found);
+	}
+
+	/**
+	 * The names of staff currently visible in the tab list. Used by both Staff
+	 * List and AntiVanish to fill their "Admins" panels automatically, so the two
+	 * modules always agree on who counts as staff.
+	 */
+	public static List<String> onlineAdmins(List<String> manualNames, List<String> customKeywords,
+			boolean skipNpcs) {
+		Minecraft minecraft = Minecraft.getInstance();
+		ClientPacketListener connection = minecraft.getConnection();
+		if (minecraft.player == null || connection == null) {
+			return List.of();
+		}
+
+		UUID selfId = minecraft.player.getUUID();
+		Map<String, Integer> ranks = rankTable(customKeywords);
+		List<String> names = new ArrayList<>();
+		for (PlayerInfo info : connection.getListedOnlinePlayers()) {
+			UUID id = info.getProfile().id();
+			String name = info.getProfile().name();
+			if (id == null || name == null || name.isEmpty() || id.equals(selfId)) {
+				continue;
+			}
+			if (skipNpcs && isNpc(info)) {
+				continue;
+			}
+
+			int rank = containsName(manualNames, name) ? MANUAL_RANK : detectRank(info, ranks);
+			if (rank > 0) {
+				names.add(name);
+			}
+		}
+
+		// Stable order: the chip panel should not reshuffle every sync.
+		names.sort(String.CASE_INSENSITIVE_ORDER);
+		return List.copyOf(names);
 	}
 
 	/**

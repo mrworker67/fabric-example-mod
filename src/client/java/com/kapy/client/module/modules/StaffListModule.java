@@ -4,6 +4,7 @@ import com.kapy.client.antivanish.SkinCache;
 import com.kapy.client.gui.KapyCategory;
 import com.kapy.client.gui.KapyTheme;
 import com.kapy.client.hud.HudRenderer;
+import com.kapy.client.module.ModuleManager;
 import com.kapy.client.module.Modules;
 import com.kapy.client.module.setting.BooleanSetting;
 import com.kapy.client.module.setting.EnumSetting;
@@ -107,6 +108,26 @@ public class StaffListModule extends HudModule {
 				this.includeVanished.value(),
 				(int) Math.round(this.maxRows.value()),
 				Modules.ANTI_VANISH.vanished());
+
+		if (this.adminDetector.value()) {
+			this.syncDetectedAdmins();
+		}
+	}
+
+	/**
+	 * Mirrors detected staff into the "Admins" panel, so the names the detector
+	 * found are visible and keep working after they hide from tab.
+	 */
+	private void syncDetectedAdmins() {
+		List<String> detected = StaffDirectory.onlineAdmins(this.admins.names(), this.keywords.names(),
+				this.skipNpcs.value());
+		boolean changed = false;
+		for (String name : detected) {
+			changed |= this.admins.add(name);
+		}
+		if (changed) {
+			ModuleManager.save();
+		}
 	}
 
 	@Override
@@ -122,8 +143,10 @@ public class StaffListModule extends HudModule {
 
 	@Override
 	public int contentHeight() {
-		int count = Math.max(1, this.rows.size());
-		return HudRenderer.LABEL_HEIGHT + HudRenderer.ROW_GAP + count * ROW_HEIGHT;
+		if (this.rows.isEmpty()) {
+			return HudRenderer.LABEL_HEIGHT;
+		}
+		return HudRenderer.LABEL_HEIGHT + HudRenderer.ROW_GAP + this.rows.size() * ROW_HEIGHT;
 	}
 
 	@Override
@@ -150,9 +173,10 @@ public class StaffListModule extends HudModule {
 		int countWidth = font.width(count);
 		graphics.drawString(font, count, x + contentWidth() - countWidth, y, dimColor, false);
 
+		// No empty-state line: when nobody is staff, the card simply stays a
+		// compact header instead of telling the user there is nothing here.
 		int rowY = y + HudRenderer.VALUE_ROW;
 		if (this.rows.isEmpty()) {
-			graphics.drawString(font, "No staff online", x, rowY + 1, dimColor, false);
 			return;
 		}
 
