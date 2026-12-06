@@ -157,7 +157,10 @@ public class KapyScreen extends Screen {
 		}
 
 		int infoY = this.sidebarY + this.sidebarHeight - 17;
-		KapyTheme.trackedText(graphics, this.font, "V" + Kapy.version(), this.sidebarX + 10, infoY, KapyTheme.TEXT_DIM, 1);
+		int lastCategoryBottom = this.categoryY(this.categories.length - 1) + CATEGORY_HEIGHT;
+		if (infoY >= lastCategoryBottom + 2) {
+			KapyTheme.trackedText(graphics, this.font, "V" + Kapy.version(), this.sidebarX + 10, infoY, KapyTheme.TEXT_DIM, 1);
+		}
 	}
 
 	private void renderCategory(GuiGraphics graphics, int index, int mouseX, int mouseY) {
@@ -556,6 +559,9 @@ public class KapyScreen extends Screen {
 
 		if (this.editingText != null) {
 			this.editingText = null;
+			// Leaving the field commits what was typed; the text itself is already
+			// live, but this keeps the config on disk without writing on each key.
+			ModuleManager.save();
 		}
 		if (this.editingNames != null) {
 			this.editingNames = null;
@@ -858,7 +864,6 @@ public class KapyScreen extends Screen {
 				String value = this.editingText.value();
 				if (!value.isEmpty()) {
 					this.editingText.set(value.substring(0, value.length() - 1));
-					ModuleManager.save();
 				}
 				return true;
 			}
@@ -902,7 +907,6 @@ public class KapyScreen extends Screen {
 					|| codepoint == '_';
 			if (allowed && this.editingText.value().length() < this.editingText.maxLength()) {
 				this.editingText.set(this.editingText.value() + (char) codepoint);
-				ModuleManager.save();
 			}
 			return true;
 		}

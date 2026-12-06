@@ -468,11 +468,8 @@ public class AntiVanishModule extends KapyModule {
 
 		double range = this.range.value();
 		for (Trace trace : this.traces.values()) {
-			// Being hidden from tab is vanish evidence on its own; movement was a
-			// second required signal, which is why a stationary survival admin never
-			// triggered the alert.
 			if (this.listedPlayers.contains(trace.id) || trace.score < ALERT_SCORE
-					|| (!trace.activity && !trace.hidden)) {
+					|| !hasVanishEvidence(trace)) {
 				continue;
 			}
 
@@ -566,6 +563,15 @@ public class AntiVanishModule extends KapyModule {
 				trace.name = name;
 			}
 
+			if (minecraft.getConnection() != null && minecraft.getConnection().getPlayerInfo(id) == null) {
+				// An entity that has no player-info entry at all is either a vanish
+				// plugin that removed the tab entry outright, or a plugin NPC. NPCs
+				// were filtered above, so treat this as hidden evidence. Normal
+				// logouts remove the entity too, so they never reach this branch.
+				trace.hidden = true;
+				trace.score = Math.min(100, trace.score + 20);
+			}
+
 			trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
 			if (trace.pos != null) {
 				double moved = Math.sqrt(squaredDistance(trace.pos, position));
@@ -598,7 +604,7 @@ public class AntiVanishModule extends KapyModule {
 		double range = this.range.value();
 		for (Trace trace : this.traces.values()) {
 			if (this.listedPlayers.contains(trace.id) || trace.score < ALERT_SCORE
-					|| (!trace.activity && !trace.hidden)) {
+					|| !hasVanishEvidence(trace)) {
 				continue;
 			}
 			if (now - trace.firstEvidenceAt < EVIDENCE_GRACE_MS) {
@@ -652,7 +658,7 @@ public class AntiVanishModule extends KapyModule {
 		List<AABB> boxes = new ArrayList<>();
 		for (Trace trace : this.traces.values()) {
 			if (this.listedPlayers.contains(trace.id) || trace.pos == null
-					|| (!trace.activity && !trace.hidden) || trace.score < ALERT_SCORE) {
+					|| !hasVanishEvidence(trace) || trace.score < ALERT_SCORE) {
 				continue;
 			}
 			if (Math.sqrt(squaredDistance(minecraft.player.position(), trace.pos)) > range) {
@@ -796,6 +802,7 @@ public class AntiVanishModule extends KapyModule {
 		this.listedPlayers.add(id);
 		Trace trace = this.traces.get(id);
 		if (trace != null) {
+			trace.everListed = true;
 			trace.score = 0;
 			trace.pos = null;
 			trace.waypointDistance = -1.0;
@@ -844,6 +851,15 @@ public class AntiVanishModule extends KapyModule {
 		this.lastAnonymousChatAt = 0L;
 	}
 
+	/**
+	 * Movement/interaction evidence is strong enough for anyone; being hidden from
+	 * tab only counts for players we actually saw listed, so servers that hide
+	 * everyone from tab cannot turn every entity into an alert.
+	 */
+	private static boolean hasVanishEvidence(Trace trace) {
+		return trace.activity || (trace.hidden && trace.everListed);
+	}
+
 	private static double squaredDistance(Vec3 from, Vec3 to) {
 		return squaredDistance(from, to.x, to.y, to.z);
 	}
@@ -870,6 +886,7 @@ public class AntiVanishModule extends KapyModule {
 		private int score;
 		private boolean activity;
 		private boolean hidden;
+		private boolean everListed;
 
 		private Trace(UUID id) {
 			this.id = id;

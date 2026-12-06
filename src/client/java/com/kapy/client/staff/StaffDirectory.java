@@ -80,6 +80,14 @@ public final class StaffDirectory {
 	private final Map<UUID, Integer> rememberedRanks = new HashMap<>();
 
 	/**
+	 * Drops remembered ranks when the client changes servers. A staff tag from
+	 * one server must never make the same account look like staff on another.
+	 */
+	public void reset() {
+		this.rememberedRanks.clear();
+	}
+
+	/**
 	 * Rebuilds the visible staff list from the tab list plus any vanished
 	 * players AntiVanish currently has evidence for.
 	 */

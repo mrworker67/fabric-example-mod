@@ -14,6 +14,7 @@ import com.kapy.client.staff.StaffDirectory;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
@@ -65,6 +66,7 @@ public class StaffListModule extends HudModule {
 
 	private final StaffDirectory directory = new StaffDirectory();
 	private List<StaffDirectory.Entry> rows = List.of();
+	private ClientPacketListener lastConnection;
 	private int refreshTimer;
 
 	public StaffListModule() {
@@ -88,6 +90,17 @@ public class StaffListModule extends HudModule {
 
 	@Override
 	public void tick() {
+		// Remembered ranks are per-server; drop them before the new tab list is
+		// read, or a rank from the previous server can mark the same account as
+		// vanished staff here.
+		ClientPacketListener connection = Minecraft.getInstance().getConnection();
+		if (connection != this.lastConnection) {
+			this.lastConnection = connection;
+			this.directory.reset();
+			this.rows = List.of();
+			this.refreshTimer = 0;
+		}
+
 		if (!this.isEnabled()) {
 			this.rows = List.of();
 			this.refreshTimer = 0;

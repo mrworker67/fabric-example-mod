@@ -133,7 +133,8 @@ public class HudEditorScreen extends Screen {
 				}
 
 				module.scale.set(module.scale.value() + verticalAmount * 0.05);
-				ModuleManager.save();
+				// Saved once on close; writing the config on every wheel tick made
+				// resizing a card stutter.
 				return true;
 			}
 		}

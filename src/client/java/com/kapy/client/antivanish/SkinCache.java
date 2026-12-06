@@ -68,7 +68,14 @@ public final class SkinCache {
 		}
 
 		if (PENDING.add(key)) {
-			fetch(name, key);
+			// A synchronous failure here used to leave the name pending forever and
+			// could take the render thread down with it; fail soft instead.
+			try {
+				fetch(name, key);
+			} catch (RuntimeException exception) {
+				FAILED_AT.put(key, System.currentTimeMillis());
+				PENDING.remove(key);
+			}
 		}
 		return null;
 	}
