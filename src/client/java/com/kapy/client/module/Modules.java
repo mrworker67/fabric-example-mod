@@ -3,6 +3,7 @@ package com.kapy.client.module;
 import com.kapy.client.module.modules.AntiVanishModule;
 import com.kapy.client.module.modules.BlockOutlineModule;
 import com.kapy.client.module.modules.CoordinatesModule;
+import com.kapy.client.module.modules.CosmeticModule;
 import com.kapy.client.module.modules.CpsModule;
 import com.kapy.client.module.modules.CustomGlintModule;
 import com.kapy.client.module.modules.CustomSkyModule;
@@ -24,6 +25,7 @@ import java.util.List;
 public final class Modules {
 	public static final CustomSkyModule CUSTOM_SKY = new CustomSkyModule();
 	public static final CustomGlintModule CUSTOM_GLINT = new CustomGlintModule();
+	public static final CosmeticModule COSMETIC = new CosmeticModule();
 	public static final ItemPhysicsModule ITEM_PHYSICS = new ItemPhysicsModule();
 	public static final FullbrightModule FULLBRIGHT = new FullbrightModule();
 	public static final BlockOutlineModule BLOCK_OUTLINE = new BlockOutlineModule();
@@ -44,6 +46,7 @@ public final class Modules {
 	public static final List<KapyModule> ALL = List.of(
 			CUSTOM_SKY,
 			CUSTOM_GLINT,
+			COSMETIC,
 			ITEM_PHYSICS,
 			FULLBRIGHT,
 			BLOCK_OUTLINE,

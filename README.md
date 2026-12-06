@@ -26,6 +26,7 @@ The current modules live in the **Visuals**, **DonutSMP** and **HUD** categories
 | Storage ESP | Outlines storage blocks through walls with type labels and optional crosshair tracers | Outline colour, Outline thickness, Tracers, Tracer thickness, Chest, Trapped chest, Ender chest, Shulker box, Barrel, Piston, Sticky piston, Mob spawner, Hopper |
 | Player ESP | Outlines other players through walls with health bars, name/distance tags and optional tracers | Outline colour, Outline thickness, Tracers, Tracer thickness |
 | AntiVanish | Detects hidden or vanished players through player-list, entity, waypoint, team and interaction leaks, then plays an elder guardian alert with the configured head | Guardian faces, Admins, Admins detector, Alert test, Detect range, Guardian jumpscare, Alert sound, Chat alert, Show boxes, Tracers, Box colour |
+| Cosmetic | Draws a glowing aura, halo, wings, crown or orbit around you; best seen in third person or with Freelook | Style, Colour, Size, Glow, Animation speed, Pulse, Rainbow, Other players, Show cosmetics |
 
 Every colour setting opens a full saturation/brightness picker with a hue bar, a live hex readout and twelve quick presets. Text settings can be edited by clicking the field; press Enter or Esc to finish.
 

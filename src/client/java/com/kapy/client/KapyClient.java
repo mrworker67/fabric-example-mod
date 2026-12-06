@@ -7,6 +7,7 @@ import com.kapy.client.hud.HudRenderer;
 import com.kapy.client.module.ModuleManager;
 import com.kapy.client.module.Modules;
 import com.kapy.client.render.AuroraSkyRenderer;
+import com.kapy.client.render.CosmeticRenderer;
 import com.kapy.client.render.EspRenderer;
 import com.mojang.blaze3d.platform.InputConstants;
 
@@ -60,6 +61,7 @@ public class KapyClient implements ClientModInitializer {
 		});
 
 		WorldRenderEvents.BEFORE_ENTITIES.register(AuroraSkyRenderer::render);
+		WorldRenderEvents.BEFORE_ENTITIES.register(CosmeticRenderer::render);
 
 		// ESP is projected in screen space and painted with the GUI pipeline. The
 		// world pass never displayed it, and this path cannot lose its transform.
