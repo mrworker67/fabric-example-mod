@@ -1,9 +1,9 @@
 package com.kapy.client.module.modules;
 
 /**
- * The looks available to the Cosmetic module.
+ * The five looks available to the Cosmetics module.
  */
-public enum CosmeticStyle {
+public enum CosmeticsStyle {
 	AURA,
 	HALO,
 	WINGS,
