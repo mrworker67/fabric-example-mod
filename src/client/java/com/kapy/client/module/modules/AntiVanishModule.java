@@ -149,7 +149,11 @@ public class AntiVanishModule extends KapyModule {
 		for (Iterator<Trace> iterator = this.traces.values().iterator(); iterator.hasNext(); ) {
 			Trace trace = iterator.next();
 			trace.score = Math.max(0, trace.score - decay);
-			if (trace.pos != null && now - trace.lastEvidenceAt > 4_000L) {
+			// Listed players keep their position fresh without earning evidence; a
+			// vanish can remove the entity before the next tick, so this last-seen
+			// point is what gives the alert a distance to work with.
+			long lastPositionAt = Math.max(trace.lastEvidenceAt, trace.lastSeenAt);
+			if (trace.pos != null && now - lastPositionAt > 4_000L) {
 				trace.pos = null;
 			}
 			if (trace.waypointDistance >= 0.0 && now - trace.waypointAt > 3_000L) {
@@ -253,10 +257,12 @@ public class AntiVanishModule extends KapyModule {
 			return;
 		}
 
+		long now = System.currentTimeMillis();
 		this.entityOwners.put(packet.getId(), id);
 		Trace trace = this.trace(id);
-		trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? System.currentTimeMillis() : trace.firstEvidenceAt;
-		trace.lastEvidenceAt = System.currentTimeMillis();
+		trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
+		trace.lastEvidenceAt = now;
+		trace.lastSeenAt = now;
 		trace.pos = new Vec3(packet.getX(), packet.getY(), packet.getZ());
 	}
 
@@ -271,13 +277,9 @@ public class AntiVanishModule extends KapyModule {
 			this.unknownSince.remove(entityId);
 			this.unknownCount.remove(entityId);
 
-			UUID owner = this.entityOwners.remove(entityId);
-			if (owner != null) {
-				Trace trace = this.traces.get(owner);
-				if (trace != null) {
-					trace.pos = null;
-				}
-			}
+			// Keep the last position: vanish plugins often remove the entity in the
+			// same breath as the tab entry, and the decay timer retires stale points.
+			this.entityOwners.remove(entityId);
 		}
 	}
 
@@ -466,7 +468,11 @@ public class AntiVanishModule extends KapyModule {
 
 		double range = this.range.value();
 		for (Trace trace : this.traces.values()) {
-			if (this.listedPlayers.contains(trace.id) || trace.score < ALERT_SCORE || !trace.activity) {
+			// Being hidden from tab is vanish evidence on its own; movement was a
+			// second required signal, which is why a stationary survival admin never
+			// triggered the alert.
+			if (this.listedPlayers.contains(trace.id) || trace.score < ALERT_SCORE
+					|| (!trace.activity && !trace.hidden)) {
 				continue;
 			}
 
@@ -540,7 +546,17 @@ public class AntiVanishModule extends KapyModule {
 			}
 
 			UUID id = player.getUUID();
-			if (this.listedPlayers.contains(id) || this.isLikelyNpc(id)) {
+			if (this.isLikelyNpc(id)) {
+				continue;
+			}
+
+			Vec3 position = player.position();
+			if (this.listedPlayers.contains(id)) {
+				// Track normal players quietly so a vanish that removes their entity
+				// still has a recent position. No score or activity is added here.
+				Trace known = this.trace(id);
+				known.pos = position;
+				known.lastSeenAt = now;
 				continue;
 			}
 
@@ -550,7 +566,6 @@ public class AntiVanishModule extends KapyModule {
 				trace.name = name;
 			}
 
-			Vec3 position = player.position();
 			trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
 			if (trace.pos != null) {
 				double moved = Math.sqrt(squaredDistance(trace.pos, position));
@@ -560,6 +575,7 @@ public class AntiVanishModule extends KapyModule {
 				}
 			}
 			trace.pos = position;
+			trace.lastSeenAt = now;
 			trace.lastEvidenceAt = now;
 
 			if (now - trace.firstEvidenceAt >= 750L) {
@@ -581,7 +597,8 @@ public class AntiVanishModule extends KapyModule {
 
 		double range = this.range.value();
 		for (Trace trace : this.traces.values()) {
-			if (this.listedPlayers.contains(trace.id) || trace.score < ALERT_SCORE || !trace.activity) {
+			if (this.listedPlayers.contains(trace.id) || trace.score < ALERT_SCORE
+					|| (!trace.activity && !trace.hidden)) {
 				continue;
 			}
 			if (now - trace.firstEvidenceAt < EVIDENCE_GRACE_MS) {
@@ -634,8 +651,8 @@ public class AntiVanishModule extends KapyModule {
 		double range = this.range.value();
 		List<AABB> boxes = new ArrayList<>();
 		for (Trace trace : this.traces.values()) {
-			if (this.listedPlayers.contains(trace.id) || trace.pos == null || !trace.activity
-					|| trace.score < ALERT_SCORE) {
+			if (this.listedPlayers.contains(trace.id) || trace.pos == null
+					|| (!trace.activity && !trace.hidden) || trace.score < ALERT_SCORE) {
 				continue;
 			}
 			if (Math.sqrt(squaredDistance(minecraft.player.position(), trace.pos)) > range) {
@@ -783,6 +800,7 @@ public class AntiVanishModule extends KapyModule {
 			trace.pos = null;
 			trace.waypointDistance = -1.0;
 			trace.activity = false;
+			trace.hidden = false;
 			trace.moved = 0.0;
 			trace.firstEvidenceAt = 0L;
 		}
@@ -796,6 +814,7 @@ public class AntiVanishModule extends KapyModule {
 		}
 		trace.firstEvidenceAt = trace.firstEvidenceAt == 0L ? now : trace.firstEvidenceAt;
 		trace.lastEvidenceAt = now;
+		trace.hidden = true;
 		trace.score = Math.min(100, trace.score + 55);
 	}
 
@@ -844,11 +863,13 @@ public class AntiVanishModule extends KapyModule {
 		private long waypointAt;
 		private long firstEvidenceAt;
 		private long lastEvidenceAt;
+		private long lastSeenAt;
 		private long lastAlertAt;
 		private long lastChatAt;
 		private double moved;
 		private int score;
 		private boolean activity;
+		private boolean hidden;
 
 		private Trace(UUID id) {
 			this.id = id;
