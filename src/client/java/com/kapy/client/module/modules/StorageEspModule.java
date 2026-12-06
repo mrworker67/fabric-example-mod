@@ -32,6 +32,13 @@ public class StorageEspModule extends KapyModule {
 	private static final int SCAN_INTERVAL = 10;
 	private static final int MAX_BOXES = 1024;
 	private static final int MAX_TRACERS = 64;
+	/**
+	 * "No colour" sentinel. It cannot be a negative number: colour settings are
+	 * ARGB literals such as 0xFFFFA43B, which are negative ints, so an old
+	 * {@code color < 0} test rejected every storage block and the scan never found
+	 * anything.
+	 */
+	private static final int NONE = Integer.MIN_VALUE;
 
 	public final BooleanSetting chest = this.register(new BooleanSetting("chest", "Chest", true));
 	public final ColorSetting chestColor = this.register(new ColorSetting("chest_color", "Chest colour", 0xFFFFA43B));
@@ -159,7 +166,7 @@ public class StorageEspModule extends KapyModule {
 						for (int z = 0; z < 16; z++) {
 							for (int x = 0; x < 16; x++) {
 								int color = this.colorFor(section.getBlockState(x, y, z));
-								if (color < 0) {
+								if (color == NONE) {
 									continue;
 								}
 
@@ -183,19 +190,11 @@ public class StorageEspModule extends KapyModule {
 		this.publish(found, minecraft.player.position());
 	}
 
-	private void publish(List<Box> found, Vec3 from) {
-		this.boxes = List.copyOf(found);
-		this.tracerBoxes = nearest(found, from);
-	}
-
 	/**
-	 * Only the closest boxes get tracers; a full scan can hold hundreds of them.
+	 * Nearest first, so the renderer's per-frame draw cap always favours the
+	 * storage a player is actually standing next to.
 	 */
-	private static List<Box> nearest(List<Box> found, Vec3 from) {
-		if (found.size() <= MAX_TRACERS) {
-			return List.copyOf(found);
-		}
-
+	private void publish(List<Box> found, Vec3 from) {
 		List<Box> sorted = new ArrayList<>(found);
 		sorted.sort(Comparator.comparingDouble(box -> {
 			Vec3 center = box.bounds().getCenter();
@@ -204,11 +203,15 @@ public class StorageEspModule extends KapyModule {
 			double dz = center.z - from.z;
 			return dx * dx + dy * dy + dz * dz;
 		}));
-		return List.copyOf(sorted.subList(0, MAX_TRACERS));
+
+		this.boxes = List.copyOf(sorted);
+		this.tracerBoxes = sorted.size() <= MAX_TRACERS
+				? List.copyOf(sorted)
+				: List.copyOf(sorted.subList(0, MAX_TRACERS));
 	}
 
 	private boolean isTarget(BlockState state) {
-		return this.colorFor(state) >= 0;
+		return this.colorFor(state) != NONE;
 	}
 
 	/**
@@ -218,32 +221,32 @@ public class StorageEspModule extends KapyModule {
 		Block block = state.getBlock();
 
 		if (block instanceof ShulkerBoxBlock) {
-			return this.shulkerBox.value() ? this.shulkerBoxColor.value() : -1;
+			return this.shulkerBox.value() ? this.shulkerBoxColor.value() : NONE;
 		}
 		if (block == Blocks.CHEST) {
-			return this.chest.value() ? this.chestColor.value() : -1;
+			return this.chest.value() ? this.chestColor.value() : NONE;
 		}
 		if (block == Blocks.TRAPPED_CHEST) {
-			return this.trappedChest.value() ? this.trappedChestColor.value() : -1;
+			return this.trappedChest.value() ? this.trappedChestColor.value() : NONE;
 		}
 		if (block == Blocks.ENDER_CHEST) {
-			return this.enderChest.value() ? this.enderChestColor.value() : -1;
+			return this.enderChest.value() ? this.enderChestColor.value() : NONE;
 		}
 		if (block == Blocks.BARREL) {
-			return this.barrel.value() ? this.barrelColor.value() : -1;
+			return this.barrel.value() ? this.barrelColor.value() : NONE;
 		}
 		if (block == Blocks.PISTON) {
-			return this.piston.value() ? this.pistonColor.value() : -1;
+			return this.piston.value() ? this.pistonColor.value() : NONE;
 		}
 		if (block == Blocks.STICKY_PISTON) {
-			return this.stickyPiston.value() ? this.stickyPistonColor.value() : -1;
+			return this.stickyPiston.value() ? this.stickyPistonColor.value() : NONE;
 		}
 		if (block == Blocks.SPAWNER) {
-			return this.spawner.value() ? this.spawnerColor.value() : -1;
+			return this.spawner.value() ? this.spawnerColor.value() : NONE;
 		}
 		if (block == Blocks.HOPPER) {
-			return this.hopper.value() ? this.hopperColor.value() : -1;
+			return this.hopper.value() ? this.hopperColor.value() : NONE;
 		}
-		return -1;
+		return NONE;
 	}
 }

@@ -7,6 +7,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -29,6 +30,11 @@ public final class EspRenderer {
 	private static final int MAX_BOXES = 192;
 	private static final int MAX_TRACERS = 28;
 	private static final float NEAR_PLANE = 0.08F;
+	private static final int[][] EDGES = {
+			{0, 1}, {2, 3}, {4, 5}, {6, 7},
+			{0, 2}, {1, 3}, {4, 6}, {5, 7},
+			{0, 4}, {1, 5}, {2, 6}, {3, 7}
+	};
 
 	private EspRenderer() {
 	}
@@ -148,6 +154,11 @@ public final class EspRenderer {
 		float tracerThickness = Modules.PLAYER_ESP.tracerThickness();
 		double maxDistance = MAX_DISTANCE * MAX_DISTANCE;
 
+		// The world (and the camera) render at an interpolated position, while the
+		// hitbox only updates once per tick. Without this the boxes trail players by
+		// up to a tick, which is very obvious while zoomed in.
+		float partialTick = minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+
 		for (AbstractClientPlayer player : minecraft.level.players()) {
 			if (player == minecraft.player) {
 				continue;
@@ -156,7 +167,13 @@ public final class EspRenderer {
 				continue;
 			}
 
-			AABB box = player.getBoundingBox().inflate(0.02);
+			double x = Mth.lerp(partialTick, player.xOld, player.getX());
+			double y = Mth.lerp(partialTick, player.yOld, player.getY());
+			double z = Mth.lerp(partialTick, player.zOld, player.getZ());
+			AABB box = player.getBoundingBox()
+					.move(x - player.getX(), y - player.getY(), z - player.getZ())
+					.inflate(0.02);
+
 			drawBox(graphics, projector, box, color, thickness);
 			if (tracers) {
 				drawTracer(graphics, projector, box, color, tracerThickness);
@@ -180,51 +197,87 @@ public final class EspRenderer {
 	}
 
 	private static void drawBox(GuiGraphics graphics, Projector projector, AABB box, int color, float thickness) {
-		float minX = Float.MAX_VALUE;
-		float minY = Float.MAX_VALUE;
-		float maxX = -Float.MAX_VALUE;
-		float maxY = -Float.MAX_VALUE;
-		int projected = 0;
-		float[] point = new float[2];
+		float[] view = new float[24];
+		int ahead = 0;
 
 		for (int corner = 0; corner < 8; corner++) {
 			double x = (corner & 1) == 0 ? box.minX : box.maxX;
 			double y = (corner & 2) == 0 ? box.minY : box.maxY;
 			double z = (corner & 4) == 0 ? box.minZ : box.maxZ;
-			if (!projector.project(x, y, z, point)) {
-				continue;
+			double dx = x - projector.cameraX;
+			double dy = y - projector.cameraY;
+			double dz = z - projector.cameraZ;
+
+			float viewX = (float) (dx * projector.right.x + dy * projector.right.y + dz * projector.right.z);
+			float viewY = (float) (dx * projector.up.x + dy * projector.up.y + dz * projector.up.z);
+			float viewZ = (float) (dx * projector.forward.x + dy * projector.forward.y + dz * projector.forward.z);
+
+			view[corner * 3] = viewX;
+			view[corner * 3 + 1] = viewY;
+			view[corner * 3 + 2] = viewZ;
+			if (viewZ > NEAR_PLANE) {
+				ahead++;
 			}
-			minX = Math.min(minX, point[0]);
-			minY = Math.min(minY, point[1]);
-			maxX = Math.max(maxX, point[0]);
-			maxY = Math.max(maxY, point[1]);
-			projected++;
 		}
 
-		// A box half behind the camera would project to nonsense; skip it.
-		if (projected < 4) {
+		if (ahead == 0) {
 			return;
 		}
 
-		int x0 = clampX((int) minX, projector.width());
-		int x1 = clampX((int) maxX, projector.width());
-		int y0 = clampY((int) minY, projector.height());
-		int y1 = clampY((int) maxY, projector.height());
+		float[] bounds = {Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
+		float[] point = new float[2];
+		int projected = 0;
+
+		// Clip every box edge against the near plane before projecting. Corners
+		// behind the camera used to be dropped (close boxes vanished) or clamped
+		// to the screen edge (boxes ballooned); clipping keeps the silhouette
+		// correct at every distance, including while zooming.
+		for (int[] edge : EDGES) {
+			int a = edge[0];
+			int b = edge[1];
+			float az = view[a * 3 + 2];
+			float bz = view[b * 3 + 2];
+			boolean aAhead = az > NEAR_PLANE;
+			boolean bAhead = bz > NEAR_PLANE;
+			if (!aAhead && !bAhead) {
+				continue;
+			}
+
+			if (aAhead) {
+				projected += include(projector, view[a * 3], view[a * 3 + 1], az, bounds, point);
+			}
+			if (bAhead) {
+				projected += include(projector, view[b * 3], view[b * 3 + 1], bz, bounds, point);
+			}
+			if (aAhead != bAhead) {
+				float t = (NEAR_PLANE - az) / (bz - az);
+				float ix = view[a * 3] + (view[b * 3] - view[a * 3]) * t;
+				float iy = view[a * 3 + 1] + (view[b * 3 + 1] - view[a * 3 + 1]) * t;
+				projected += include(projector, ix, iy, NEAR_PLANE + 1.0E-4F, bounds, point);
+			}
+		}
+
+		if (projected < 3) {
+			return;
+		}
+
+		int x0 = clampX((int) bounds[0], projector.width());
+		int x1 = clampX((int) bounds[2], projector.width());
+		int y0 = clampY((int) bounds[1], projector.height());
+		int y1 = clampY((int) bounds[3], projector.height());
 		int width = x1 - x0;
 		int height = y1 - y0;
 		if (width < 1 || height < 1) {
 			return;
 		}
 
-		// Corners behind the camera clamp to the screen edge, which can stretch
-		// a nearby box into a full-screen tint instead of an outline.
+		// A box right next to the camera can cover most of the view; keep its
+		// outline but skip the translucent wash so it never tints the screen.
 		long area = (long) width * (long) height;
 		long screen = (long) projector.width() * (long) projector.height();
-		if (screen > 0 && area > screen * 65L / 100L) {
-			return;
+		if (screen <= 0 || area <= screen * 65L / 100L) {
+			graphics.fill(x0, y0, x1, y1, withAlpha(color, 26));
 		}
-
-		graphics.fill(x0, y0, x1, y1, withAlpha(color, 26));
 		graphics.renderOutline(x0, y0, width, height, withAlpha(color, 185));
 
 		int arm = Math.max(3, Math.min(12, Math.min(width, height) / 3));
@@ -234,6 +287,18 @@ public final class EspRenderer {
 		bracket(graphics, x1, y0, -1, 1, arm, edge, solid);
 		bracket(graphics, x0, y1, 1, -1, arm, edge, solid);
 		bracket(graphics, x1, y1, -1, -1, arm, edge, solid);
+	}
+
+	private static int include(Projector projector, float viewX, float viewY, float viewZ,
+			float[] bounds, float[] point) {
+		if (!projector.projectView(viewX, viewY, viewZ, point)) {
+			return 0;
+		}
+		bounds[0] = Math.min(bounds[0], point[0]);
+		bounds[1] = Math.min(bounds[1], point[1]);
+		bounds[2] = Math.max(bounds[2], point[0]);
+		bounds[3] = Math.max(bounds[3], point[1]);
+		return 1;
 	}
 
 	private static void bracket(GuiGraphics graphics, int x, int y, int dx, int dy, int arm, int thickness, int color) {
@@ -326,11 +391,15 @@ public final class EspRenderer {
 			double viewX = dx * this.right.x + dy * this.right.y + dz * this.right.z;
 			double viewY = dx * this.up.x + dy * this.up.y + dz * this.up.z;
 			double viewZ = dx * this.forward.x + dy * this.forward.y + dz * this.forward.z;
+			return projectView((float) viewX, (float) viewY, (float) viewZ, out);
+		}
+
+		private boolean projectView(float viewX, float viewY, float viewZ, float[] out) {
 			if (viewZ <= NEAR_PLANE) {
 				return false;
 			}
 
-			Vector4f clip = this.projection.transform(new Vector4f((float) viewX, (float) viewY, (float) -viewZ, 1.0F));
+			Vector4f clip = this.projection.transform(new Vector4f(viewX, viewY, -viewZ, 1.0F));
 			if (clip.w <= 1.0E-4F) {
 				return false;
 			}
@@ -341,8 +410,8 @@ public final class EspRenderer {
 				return false;
 			}
 
-			out[0] = (float) ((ndcX * 0.5F + 0.5F) * this.width);
-			out[1] = (float) ((0.5F - ndcY * 0.5F) * this.height);
+			out[0] = (ndcX * 0.5F + 0.5F) * this.width;
+			out[1] = (0.5F - ndcY * 0.5F) * this.height;
 			return true;
 		}
 	}
