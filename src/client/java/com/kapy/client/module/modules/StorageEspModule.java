@@ -69,9 +69,10 @@ public class StorageEspModule extends KapyModule {
 	private int refreshTimer;
 
 	/**
-	 * A single outlined block, carrying the colour of its block type.
+	 * A single outlined block, carrying the colour and display name of its block
+	 * type so the ESP can label the nearest storage.
 	 */
-	public record Box(AABB bounds, int color) {
+	public record Box(AABB bounds, int color, String label) {
 	}
 
 	public StorageEspModule() {
@@ -165,7 +166,8 @@ public class StorageEspModule extends KapyModule {
 					for (int y = 0; y < 16; y++) {
 						for (int z = 0; z < 16; z++) {
 							for (int x = 0; x < 16; x++) {
-								int color = this.colorFor(section.getBlockState(x, y, z));
+								BlockState state = section.getBlockState(x, y, z);
+								int color = this.colorFor(state);
 								if (color == NONE) {
 									continue;
 								}
@@ -174,7 +176,7 @@ public class StorageEspModule extends KapyModule {
 								int worldY = baseY + y;
 								int worldZ = baseZ + z;
 								found.add(new Box(new AABB(worldX, worldY, worldZ,
-										worldX + 1.0, worldY + 1.0, worldZ + 1.0), color));
+										worldX + 1.0, worldY + 1.0, worldZ + 1.0), color, this.labelFor(state)));
 
 								if (found.size() >= MAX_BOXES) {
 									this.publish(found, minecraft.player.position());
@@ -214,8 +216,41 @@ public class StorageEspModule extends KapyModule {
 		return this.colorFor(state) != NONE;
 	}
 
+	private String labelFor(BlockState state) {
+		Block block = state.getBlock();
+		if (block instanceof ShulkerBoxBlock) {
+			return "Shulker Box";
+		}
+		if (block == Blocks.CHEST) {
+			return "Chest";
+		}
+		if (block == Blocks.TRAPPED_CHEST) {
+			return "Trapped Chest";
+		}
+		if (block == Blocks.ENDER_CHEST) {
+			return "Ender Chest";
+		}
+		if (block == Blocks.BARREL) {
+			return "Barrel";
+		}
+		if (block == Blocks.PISTON) {
+			return "Piston";
+		}
+		if (block == Blocks.STICKY_PISTON) {
+			return "Sticky Piston";
+		}
+		if (block == Blocks.SPAWNER) {
+			return "Spawner";
+		}
+		if (block == Blocks.HOPPER) {
+			return "Hopper";
+		}
+		return "";
+	}
+
 	/**
-	 * The outline colour for a block, or -1 when that block type is turned off.
+	 * The outline colour for a block, or {@link #NONE} when that block type is
+	 * turned off.
 	 */
 	private int colorFor(BlockState state) {
 		Block block = state.getBlock();

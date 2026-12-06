@@ -13,14 +13,20 @@ import net.minecraft.sounds.SoundEvents;
 
 /**
  * Elder-guardian alert. A giant face slams up from below the screen, shakes the
- * frame, throws out shockwaves and scanlines, glitches apart, then fades out.
- * The face is the configured player's skin; the sound is the guardian curse.
+ * frame, throws out shockwaves and glitches apart. The face is the configured
+ * player's skin; the sound is the guardian curse.
+ *
+ * <p>The curse sound is three seconds long, so the whole sequence is three
+ * seconds too: slam, shockwave, glitch, release. Nothing darkens the screen —
+ * the alert sits on top of the world, with only thin edge glow to frame it.</p>
  */
 public final class GuardianAlert {
-	private static final long DURATION_MS = 4_800L;
-	private static final long GLITCH_PERIOD_MS = 640L;
-	private static final long GLITCH_LENGTH_MS = 130L;
-	private static final long SLIDE_MS = 640L;
+	private static final long DURATION_MS = 3_000L;
+	private static final long FADE_OUT_MS = 340L;
+	private static final long GLITCH_PERIOD_MS = 620L;
+	private static final long GLITCH_LENGTH_MS = 100L;
+	private static final long GLITCH_START_MS = 520L;
+	private static final long SLIDE_MS = 320L;
 
 	private static boolean active;
 	private static long startedAt;
@@ -42,10 +48,11 @@ public final class GuardianAlert {
 		labelName = label == null ? "" : label.trim();
 
 		if (withSound) {
-			// Two detuned curses stack into a much heavier hit than one sound.
+			// One clean curse at normal pitch: the old second layer ran at 0.48
+			// pitch, which stretched the sound past six seconds and threw the
+			// animation out of sync.
 			Minecraft minecraft = Minecraft.getInstance();
-			minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.ELDER_GUARDIAN_CURSE, 1.0F, 0.82F));
-			minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.ELDER_GUARDIAN_CURSE, 0.55F, 0.48F));
+			minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.ELDER_GUARDIAN_CURSE, 1.0F, 0.95F));
 		}
 		return true;
 	}
@@ -66,8 +73,7 @@ public final class GuardianAlert {
 	private static void renderFrame(GuiGraphics graphics) {
 		long now = System.currentTimeMillis();
 		long elapsed = now - startedAt;
-		float progress = elapsed / (float) DURATION_MS;
-		if (progress >= 1.0F) {
+		if (elapsed >= DURATION_MS) {
 			active = false;
 			return;
 		}
@@ -78,42 +84,33 @@ public final class GuardianAlert {
 			return;
 		}
 
-		float appear = smooth(clamp(elapsed / 130.0F));
-		float leave = smooth(clamp((1.0F - progress) / 0.20F));
+		float appear = smooth(clamp(elapsed / 70.0F));
+		float leave = smooth(clamp((DURATION_MS - elapsed) / (float) FADE_OUT_MS));
 		float alpha = Math.min(appear, leave);
 
-		// Backdrop: near-black, tinted red. Opaque enough that HUD cards do not
-		// show through and compete with the alert.
-		graphics.fill(0, 0, width, height, argb(alpha * 0.94F, 0x060002));
+		// Only the edges glow: no full-screen fill, so the world stays visible.
+		int edge = Math.max(24, Math.min(width, height) / 10);
+		int edgeColor = argb(alpha * 0.30F, 0x3A0006);
+		graphics.fillGradient(0, 0, width, edge, edgeColor, 0x00000000);
+		graphics.fillGradient(0, height - edge, width, height, 0x00000000, edgeColor);
+		int sideColor = argb(alpha * 0.14F, 0x3A0006);
+		graphics.fillGradient(0, 0, edge, height, sideColor, 0x00000000);
+		graphics.fillGradient(width - edge, 0, width, height, 0x00000000, sideColor);
 
-		// Pulsing vignette.
-		float pulse = 0.5F + 0.5F * (float) Math.sin(elapsed * 0.012);
-		int vignette = argb(alpha * (0.34F + 0.18F * pulse), 0x5A0004);
-		graphics.fillGradient(0, 0, width, height / 3, vignette, 0x00000000);
-		graphics.fillGradient(0, height - height / 3, width, height, 0x00000000, vignette);
-
-		// Scanlines crawling downward.
-		int scanline = argb(alpha * 0.15F, 0x000000);
-		int offset = (int) ((elapsed / 6L) % 4L);
-		for (int y = offset; y < height; y += 4) {
-			graphics.fill(0, y, width, y + 1, scanline);
-		}
-
-		// Three staggered shockwaves.
+		// Two rings timed to the sound's opening hits.
 		drawShockwave(graphics, width, height, elapsed, 0L, alpha);
-		drawShockwave(graphics, width, height, elapsed, 230L, alpha);
-		drawShockwave(graphics, width, height, elapsed, 460L, alpha);
+		drawShockwave(graphics, width, height, elapsed, 420L, alpha);
 
-		float slide = easeOutBack(clamp((elapsed - 90.0F) / (float) SLIDE_MS));
-		float breathe = 1.0F + 0.015F * (float) Math.sin(elapsed * 0.0042);
-		int size = (int) (Math.min(width, height) * 0.62F * breathe);
+		float slide = easeOutBack(clamp((elapsed - 40.0F) / (float) SLIDE_MS));
+		float breathe = 1.0F + 0.02F * (float) Math.sin(elapsed * 0.0058);
+		int size = (int) (Math.min(width, height) * 0.58F * breathe);
 
-		float shake = 12.0F * (1.0F - clamp(elapsed / 720.0F));
-		int shakeX = (int) (Math.sin(elapsed * 0.11) * shake);
-		int shakeY = (int) (Math.cos(elapsed * 0.14) * shake * 0.6F);
+		float shake = 9.0F * (1.0F - clamp(elapsed / 420.0F));
+		int shakeX = (int) (Math.sin(elapsed * 0.12) * shake);
+		int shakeY = (int) (Math.cos(elapsed * 0.15) * shake * 0.6F);
 
 		int centerX = width / 2 + shakeX;
-		int endY = (height - size) / 2 - (int) (height * 0.02F);
+		int endY = (height - size) / 2 - (int) (height * 0.015F);
 		int startY = height + 26;
 		int y = (int) (startY + (endY - startY) * slide) + shakeY;
 		int x = centerX - size / 2;
@@ -123,10 +120,11 @@ public final class GuardianAlert {
 			texture = SkinCache.fallback();
 		}
 
-		// Soft drop shadow so the head separates from the backdrop.
+		// Soft drop shadow so the head separates from the world behind it.
 		KapyTheme.roundedRect(graphics, x - 8, y - 8, size + 16, size + 16, 6, argb(alpha * 0.55F, 0x000000));
 
-		boolean glitching = elapsed > 760L && (elapsed % GLITCH_PERIOD_MS) < GLITCH_LENGTH_MS;
+		boolean glitching = elapsed > GLITCH_START_MS && elapsed < DURATION_MS - 300L
+				&& (elapsed - GLITCH_START_MS) % GLITCH_PERIOD_MS < GLITCH_LENGTH_MS;
 		if (texture != null) {
 			graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 8.0F, 8.0F, size, size, 8, 8, 64, 64);
 			if (glitching) {
@@ -155,16 +153,17 @@ public final class GuardianAlert {
 			titleY = 12;
 		}
 
+		// The type-on runs with the first hit of the curse, then holds.
 		String title = "VANISH DETECTED";
-		int reveal = (int) (title.length() * clamp((elapsed - 260.0F) / 520.0F));
+		int reveal = (int) (title.length() * clamp((elapsed - 90.0F) / 240.0F));
 		if (reveal > 0) {
 			String visible = title.substring(0, Math.min(title.length(), reveal));
 			trackedCentered(graphics, font, visible, width / 2, titleY, 3,
-					argb(alpha * 0.95F, 0xFF4A52));
+					argb(alpha * 0.96F, 0xFF4A52));
 		}
 
 		// A hairline that grows out from the middle under the title.
-		float lineReveal = clamp((elapsed - 420.0F) / 500.0F);
+		float lineReveal = clamp((elapsed - 230.0F) / 300.0F);
 		int lineWidth = (int) (width * 0.34F * lineReveal);
 		if (lineWidth > 2) {
 			int lineY = titleY + 12;
@@ -172,15 +171,16 @@ public final class GuardianAlert {
 					argb(alpha * 0.75F, 0x8A0F14));
 		}
 
+		float labelAlpha = clamp((elapsed - 300.0F) / 150.0F);
 		String label = labelName.isEmpty() ? faceName : labelName;
-		if (!label.isEmpty()) {
-			int nameY = endY + size + 14;
+		if (!label.isEmpty() && labelAlpha > 0.0F) {
+			int nameY = endY + size + 10;
 			if (nameY > height - 26) {
 				nameY = height - 26;
 			}
-			int nameColor = argb(alpha, 0xFFFFFF);
 			int nameWidth = font.width(label);
-			graphics.drawString(font, label, (width - nameWidth) / 2, nameY, nameColor, true);
+			graphics.drawString(font, label, (width - nameWidth) / 2, nameY,
+					argb(alpha * labelAlpha, 0xFFFFFF), true);
 		}
 
 		if (height > 40) {
@@ -190,8 +190,8 @@ public final class GuardianAlert {
 	}
 
 	private static void drawGlitch(GuiGraphics graphics, Identifier texture, int x, int y, int size, long elapsed) {
-		int bands = 5;
-		int bandHeight = Math.max(3, size / 11);
+		int bands = 4;
+		int bandHeight = Math.max(3, size / 12);
 
 		for (int band = 0; band < bands; band++) {
 			int seed = (int) ((elapsed / 37L + band * 91L) % 17L);
@@ -233,7 +233,7 @@ public final class GuardianAlert {
 
 	private static void drawShockwave(GuiGraphics graphics, int width, int height, long elapsed, long delay,
 			float alpha) {
-		float life = (elapsed - delay) / 1500.0F;
+		float life = (elapsed - delay) / 800.0F;
 		if (life <= 0.0F || life >= 1.0F) {
 			return;
 		}
@@ -245,12 +245,11 @@ public final class GuardianAlert {
 		int thickness = Math.max(1, (int) (4.0F * (1.0F - life)) + 1);
 
 		for (int ring = 0; ring < thickness; ring++) {
-			int offset = ring;
-			int diameter = (int) (radius * 2.0F) - offset * 2;
+			int diameter = (int) (radius * 2.0F) - ring * 2;
 			if (diameter < 4) {
 				return;
 			}
-			graphics.renderOutline(centerX - (int) radius + offset, centerY - (int) radius + offset,
+			graphics.renderOutline(centerX - (int) radius + ring, centerY - (int) radius + ring,
 					diameter, diameter, color);
 		}
 	}

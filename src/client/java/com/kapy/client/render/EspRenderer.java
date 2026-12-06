@@ -1,10 +1,12 @@
 package com.kapy.client.render;
 
+import com.kapy.client.gui.KapyTheme;
 import com.kapy.client.module.Modules;
 import com.kapy.client.module.modules.StorageEspModule;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.util.Mth;
@@ -63,14 +65,17 @@ public final class EspRenderer {
 		}
 
 		Vec3 self = minecraft.player.position();
+		// One shared pulse keeps every box breathing together instead of each
+		// element flickering on its own clock.
+		float pulse = 0.86F + 0.14F * (float) Math.sin(System.nanoTime() / 1_000_000_000.0 * 2.1);
 		if (storage) {
-			drawStorage(graphics, projector, self);
+			drawStorage(graphics, projector, self, pulse);
 		}
 		if (players) {
-			drawPlayers(graphics, projector, minecraft);
+			drawPlayers(graphics, projector, minecraft, pulse);
 		}
 		if (vanish) {
-			drawVanish(graphics, projector);
+			drawVanish(graphics, projector, pulse);
 		}
 	}
 
@@ -114,10 +119,11 @@ public final class EspRenderer {
 				position.x, position.y, position.z, width, height);
 	}
 
-	private static void drawStorage(GuiGraphics graphics, Projector projector, Vec3 self) {
+	private static void drawStorage(GuiGraphics graphics, Projector projector, Vec3 self, float pulse) {
 		float thickness = Modules.STORAGE_ESP.thickness();
 		double maxDistance = MAX_DISTANCE * MAX_DISTANCE;
 		int drawn = 0;
+		int labels = 0;
 
 		for (StorageEspModule.Box box : Modules.STORAGE_ESP.boxes()) {
 			if (drawn >= MAX_BOXES) {
@@ -127,11 +133,20 @@ public final class EspRenderer {
 			double centerX = (bounds.minX + bounds.maxX) * 0.5;
 			double centerY = (bounds.minY + bounds.maxY) * 0.5;
 			double centerZ = (bounds.minZ + bounds.maxZ) * 0.5;
-			if (squaredDistance(self, centerX, centerY, centerZ) > maxDistance) {
+			double distanceSq = squaredDistance(self, centerX, centerY, centerZ);
+			if (distanceSq > maxDistance) {
 				continue;
 			}
-			drawBox(graphics, projector, bounds, box.color(), thickness);
+
+			ScreenBox screen = drawBox(graphics, projector, bounds, box.color(), thickness, pulse);
 			drawn++;
+
+			// Tag only the closest storage: a wall of chest labels is just noise.
+			if (screen != null && labels < 8 && distanceSq <= 40.0 * 40.0
+					&& screen.width() >= 16 && screen.height() >= 14) {
+				drawTag(graphics, projector, screen, box.label(), box.color());
+				labels++;
+			}
 		}
 
 		if (Modules.STORAGE_ESP.tracers()) {
@@ -147,7 +162,7 @@ public final class EspRenderer {
 		}
 	}
 
-	private static void drawPlayers(GuiGraphics graphics, Projector projector, Minecraft minecraft) {
+	private static void drawPlayers(GuiGraphics graphics, Projector projector, Minecraft minecraft, float pulse) {
 		int color = Modules.PLAYER_ESP.color();
 		float thickness = Modules.PLAYER_ESP.thickness();
 		boolean tracers = Modules.PLAYER_ESP.tracers();
@@ -174,29 +189,39 @@ public final class EspRenderer {
 					.move(x - player.getX(), y - player.getY(), z - player.getZ())
 					.inflate(0.02);
 
-			drawBox(graphics, projector, box, color, thickness);
+			ScreenBox screen = drawBox(graphics, projector, box, color, thickness, pulse);
+			if (screen != null && screen.width() >= 6 && screen.height() >= 8) {
+				double distance = Math.sqrt(squaredDistance(projector, box));
+				float health = clamp01(player.getHealth() / Math.max(1.0F, player.getMaxHealth()));
+				drawHealthBar(graphics, screen, health);
+				drawNameTag(graphics, projector, screen, player.getGameProfile().name(), distance, color);
+			}
 			if (tracers) {
 				drawTracer(graphics, projector, box, color, tracerThickness);
 			}
 		}
 	}
 
-	private static void drawVanish(GuiGraphics graphics, Projector projector) {
+	private static void drawVanish(GuiGraphics graphics, Projector projector, float pulse) {
 		int color = Modules.ANTI_VANISH.color();
 		boolean boxes = Modules.ANTI_VANISH.showBoxes();
 		boolean tracers = Modules.ANTI_VANISH.tracers();
+		int labels = 0;
 
 		for (AABB box : Modules.ANTI_VANISH.boxes()) {
-			if (boxes) {
-				drawBox(graphics, projector, box, color, 2.0F);
-			}
+			ScreenBox screen = boxes ? drawBox(graphics, projector, box, color, 2.0F, pulse) : null;
 			if (tracers) {
 				drawTracer(graphics, projector, box, color, 2.0F);
+			}
+			if (screen != null && labels < 3 && screen.width() >= 14 && screen.height() >= 12) {
+				drawTag(graphics, projector, screen, "VANISHED", color);
+				labels++;
 			}
 		}
 	}
 
-	private static void drawBox(GuiGraphics graphics, Projector projector, AABB box, int color, float thickness) {
+	private static ScreenBox drawBox(GuiGraphics graphics, Projector projector, AABB box, int color,
+			float thickness, float pulse) {
 		float[] view = new float[24];
 		int ahead = 0;
 
@@ -221,7 +246,7 @@ public final class EspRenderer {
 		}
 
 		if (ahead == 0) {
-			return;
+			return null;
 		}
 
 		float[] bounds = {Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
@@ -258,7 +283,7 @@ public final class EspRenderer {
 		}
 
 		if (projected < 3) {
-			return;
+			return null;
 		}
 
 		int x0 = clampX((int) bounds[0], projector.width());
@@ -268,7 +293,7 @@ public final class EspRenderer {
 		int width = x1 - x0;
 		int height = y1 - y0;
 		if (width < 1 || height < 1) {
-			return;
+			return null;
 		}
 
 		// A box right next to the camera can cover most of the view; keep its
@@ -276,17 +301,26 @@ public final class EspRenderer {
 		long area = (long) width * (long) height;
 		long screen = (long) projector.width() * (long) projector.height();
 		if (screen <= 0 || area <= screen * 65L / 100L) {
-			graphics.fill(x0, y0, x1, y1, withAlpha(color, 26));
+			graphics.fillGradient(x0, y0, x1, y1, withAlpha(color, 10), withAlpha(color, 34));
 		}
-		graphics.renderOutline(x0, y0, width, height, withAlpha(color, 185));
 
-		int arm = Math.max(3, Math.min(12, Math.min(width, height) / 3));
+		// Two faint rings outside the box read as a soft glow and make the
+		// outline pop without a shader or a texture.
+		graphics.renderOutline(x0 - 2, y0 - 2, width + 4, height + 4,
+				withAlpha(color, Math.round(14 * pulse)));
+		graphics.renderOutline(x0 - 1, y0 - 1, width + 2, height + 2,
+				withAlpha(color, Math.round(34 * pulse)));
+		graphics.renderOutline(x0, y0, width, height, withAlpha(color, Math.round(205 * pulse)));
+
+		int arm = Math.max(4, Math.min(16, Math.min(width, height) / 3));
 		int edge = Math.max(1, Math.round(thickness));
-		int solid = withAlpha(color, 245);
+		int solid = withAlpha(color, Math.round(245 * pulse));
 		bracket(graphics, x0, y0, 1, 1, arm, edge, solid);
 		bracket(graphics, x1, y0, -1, 1, arm, edge, solid);
 		bracket(graphics, x0, y1, 1, -1, arm, edge, solid);
 		bracket(graphics, x1, y1, -1, -1, arm, edge, solid);
+
+		return new ScreenBox(x0, y0, x1, y1);
 	}
 
 	private static int include(Projector projector, float viewX, float viewY, float viewZ,
@@ -332,8 +366,15 @@ public final class EspRenderer {
 
 		// Tracers start on the crosshair, dead centre of the screen. The anchor is
 		// a fixed pixel, so view bobbing can never drag it around.
-		line(graphics, projector.width() * 0.5F, projector.height() * 0.5F,
-				target[0], target[1], thickness, withAlpha(color, 235));
+		float centerX = projector.width() * 0.5F;
+		float centerY = projector.height() * 0.5F;
+		line(graphics, centerX, centerY, target[0], target[1], thickness + 2.5F, withAlpha(color, 28));
+		line(graphics, centerX, centerY, target[0], target[1], thickness, withAlpha(color, 225));
+
+		// A tiny hot dot at the target end finishes the line.
+		int tipX = Math.round(target[0]);
+		int tipY = Math.round(target[1]);
+		graphics.fill(tipX - 1, tipY - 1, tipX + 2, tipY + 2, withAlpha(color, 245));
 	}
 
 	/**
@@ -351,6 +392,117 @@ public final class EspRenderer {
 			int x = Math.round(x0 + (x1 - x0) * amount);
 			int y = Math.round(y0 + (y1 - y0) * amount);
 			graphics.fill(x, y, x + edge, y + edge, color);
+		}
+	}
+
+	private static void drawNameTag(GuiGraphics graphics, Projector projector, ScreenBox box, String name,
+			double distance, int accent) {
+		if (name == null || name.isEmpty()) {
+			return;
+		}
+
+		Font font = Minecraft.getInstance().font;
+		String label = name.length() > 22 ? name.substring(0, 22) + "..." : name;
+		String metres = Math.round(distance) + "m";
+		int padding = 3;
+		int pillWidth = font.width(label) + 4 + font.width(metres) + padding * 2;
+		int pillHeight = 12;
+		if (pillWidth > projector.width() - 4) {
+			return;
+		}
+
+		int x = box.centerX() - pillWidth / 2;
+		int y = box.y0 - pillHeight - 3;
+		if (y < 2) {
+			y = box.y1 + 3;
+		}
+		x = Math.max(2, Math.min(projector.width() - pillWidth - 2, x));
+		y = Math.max(1, Math.min(projector.height() - pillHeight - 1, y));
+
+		KapyTheme.roundedRect(graphics, x, y, pillWidth, pillHeight, 3, 0xD20A0A0E);
+		graphics.fill(x + 2, y, x + pillWidth - 2, y + 1, withAlpha(accent, 190));
+		graphics.drawString(font, label, x + padding, y + 2, 0xFFFFFFFF, true);
+		graphics.drawString(font, metres, x + padding + font.width(label) + 4, y + 2,
+				withAlpha(0xFFFFFF, 145), true);
+	}
+
+	private static void drawTag(GuiGraphics graphics, Projector projector, ScreenBox box, String text, int accent) {
+		if (text == null || text.isEmpty()) {
+			return;
+		}
+
+		Font font = Minecraft.getInstance().font;
+		String label = text.length() > 18 ? text.substring(0, 18) : text;
+		int pillWidth = font.width(label) + 8;
+		int pillHeight = 11;
+		if (pillWidth > projector.width() - 4) {
+			return;
+		}
+
+		int x = box.centerX() - pillWidth / 2;
+		int y = box.y0 - pillHeight - 2;
+		if (y < 1) {
+			y = box.y1 + 2;
+		}
+		x = Math.max(2, Math.min(projector.width() - pillWidth - 2, x));
+		y = Math.max(1, Math.min(projector.height() - pillHeight - 1, y));
+
+		KapyTheme.roundedRect(graphics, x, y, pillWidth, pillHeight, 3, 0xB80A0A0E);
+		graphics.fill(x + 2, y, x + pillWidth - 2, y + 1, withAlpha(accent, 175));
+		graphics.drawString(font, label, x + 4, y + 2, 0xE6FFFFFF, true);
+	}
+
+	private static void drawHealthBar(GuiGraphics graphics, ScreenBox box, float fraction) {
+		int height = Math.min(box.height(), 140);
+		if (height < 6) {
+			return;
+		}
+
+		int top = box.y1 - height;
+		int x = box.x0 - 5;
+		if (x < 1) {
+			x = box.x0 + 2;
+		}
+
+		graphics.fill(x - 1, top - 1, x + 4, top + height + 1, 0x78000000);
+		graphics.fill(x, top, x + 3, top + height, 0xB0000000);
+		int filled = Math.round(height * clamp01(fraction));
+		if (filled > 0) {
+			graphics.fill(x, top + height - filled, x + 3, top + height, healthColor(fraction));
+		}
+	}
+
+	private static int healthColor(float fraction) {
+		float value = clamp01(fraction);
+		if (value > 0.5F) {
+			return lerpColor(0xFFFFD24A, 0xFF45F07A, (value - 0.5F) * 2.0F);
+		}
+		return lerpColor(0xFFFF3B4A, 0xFFFFD24A, value * 2.0F);
+	}
+
+	private static int lerpColor(int from, int to, float amount) {
+		float t = clamp01(amount);
+		int red = Math.round(Mth.lerp(t, (from >> 16) & 0xFF, (to >> 16) & 0xFF));
+		int green = Math.round(Mth.lerp(t, (from >> 8) & 0xFF, (to >> 8) & 0xFF));
+		int blue = Math.round(Mth.lerp(t, from & 0xFF, to & 0xFF));
+		return 0xFF000000 | (red << 16) | (green << 8) | blue;
+	}
+
+	private static float clamp01(float value) {
+		return Math.max(0.0F, Math.min(1.0F, value));
+	}
+
+	private record ScreenBox(int x0, int y0, int x1, int y1) {
+		private int width() {
+			return this.x1 - this.x0;
+		}
+
+		private int height() {
+			return this.y1 - this.y0;
+		}
+
+		private int centerX() {
+			return (this.x0 + this.x1) / 2;
 		}
 	}
 
