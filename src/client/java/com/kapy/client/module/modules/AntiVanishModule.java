@@ -74,6 +74,11 @@ public class AntiVanishModule extends KapyModule {
 	public final BooleanSetting showBoxes = this.register(new BooleanSetting("show_boxes", "Show boxes", true));
 	public final BooleanSetting tracers = this.register(new BooleanSetting("tracers", "Tracers", true));
 	public final ColorSetting color = this.register(new ColorSetting("color", "Box colour", 0xFFFF3B3B));
+	public final BooleanSetting throughWalls = this.register(new BooleanSetting("through_walls", "Through walls", true));
+	public final BooleanSetting glow = this.register(new BooleanSetting("glow", "Glow", true));
+	public final NumberSetting fillAlpha = this.register(new NumberSetting("fill_alpha", "Fill alpha", 22.0, 0.0, 100.0, 1.0));
+	public final NumberSetting maxDistance = this.register(new NumberSetting("max_distance", "Max distance", 160.0, 16.0, 256.0, 8.0));
+	public final NumberSetting fadeSpeed = this.register(new NumberSetting("fade_speed", "Fade speed", 1.0, 0.25, 3.0, 0.25));
 
 	private final Map<UUID, Trace> traces = new ConcurrentHashMap<>();
 	private final Set<UUID> listedPlayers = ConcurrentHashMap.newKeySet();
@@ -529,6 +534,26 @@ public class AntiVanishModule extends KapyModule {
 
 	public boolean tracers() {
 		return this.tracers.value();
+	}
+
+	public boolean throughWalls() {
+		return this.throughWalls.value();
+	}
+
+	public boolean glow() {
+		return this.glow.value();
+	}
+
+	public float fillAlpha() {
+		return this.fillAlpha.value().floatValue() / 100.0F;
+	}
+
+	public double maxDistance() {
+		return this.maxDistance.value();
+	}
+
+	public float fadeSpeed() {
+		return this.fadeSpeed.value().floatValue();
 	}
 
 	private void reconcileVisiblePlayers(Minecraft minecraft, long now) {

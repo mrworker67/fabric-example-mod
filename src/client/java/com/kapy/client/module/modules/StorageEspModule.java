@@ -6,6 +6,8 @@ import com.kapy.client.module.setting.BooleanSetting;
 import com.kapy.client.module.setting.ColorSetting;
 import com.kapy.client.module.setting.NumberSetting;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -16,6 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -30,8 +33,7 @@ import java.util.List;
  */
 public class StorageEspModule extends KapyModule {
 	private static final int SCAN_INTERVAL = 10;
-	private static final int MAX_BOXES = 1024;
-	private static final int MAX_TRACERS = 64;
+	private static final long CHUNK_CACHE_MILLIS = 750L;
 	/**
 	 * "No colour" sentinel. It cannot be a negative number: colour settings are
 	 * ARGB literals such as 0xFFFFA43B, which are negative ints, so an old
@@ -62,15 +64,24 @@ public class StorageEspModule extends KapyModule {
 	public final NumberSetting thickness = this.register(new NumberSetting("thickness", "Outline thickness", 2.0, 1.0, 6.0, 0.5));
 	public final BooleanSetting tracers = this.register(new BooleanSetting("tracers", "Tracers", true));
 	public final NumberSetting tracerThickness = this.register(new NumberSetting("tracer_thickness", "Tracer thickness", 2.0, 1.0, 6.0, 0.5));
+	public final BooleanSetting throughWalls = this.register(new BooleanSetting("through_walls", "Through walls", true));
+	public final BooleanSetting glow = this.register(new BooleanSetting("glow", "Glow", true));
+	public final NumberSetting fillAlpha = this.register(new NumberSetting("fill_alpha", "Fill alpha", 22.0, 0.0, 100.0, 1.0));
+	public final NumberSetting maxDistance = this.register(new NumberSetting("max_distance", "Max distance", 160.0, 16.0, 256.0, 8.0));
+	public final NumberSetting fadeSpeed = this.register(new NumberSetting("fade_speed", "Fade speed", 1.0, 0.25, 3.0, 0.25));
 
 	private volatile List<Box> boxes = List.of();
 	private volatile List<Box> tracerBoxes = List.of();
+	private final Long2ObjectOpenHashMap<ChunkSnapshot> chunkCache = new Long2ObjectOpenHashMap<>();
 	private ClientLevel lastLevel;
 	private int refreshTimer;
 
+	private record ChunkSnapshot(List<Box> boxes, long builtAtMillis) {
+	}
+
 	/**
 	 * A single outlined block, carrying the colour and display name of its block
-	 * type so the ESP can label the nearest storage.
+	 * type so the ESP can label the storage block.
 	 */
 	public record Box(AABB bounds, int color, String label) {
 	}
@@ -87,6 +98,7 @@ public class StorageEspModule extends KapyModule {
 				this.boxes = List.of();
 				this.tracerBoxes = List.of();
 			}
+			this.chunkCache.clear();
 			this.lastLevel = null;
 			this.refreshTimer = 0;
 			return;
@@ -99,6 +111,7 @@ public class StorageEspModule extends KapyModule {
 			this.lastLevel = level;
 			this.boxes = List.of();
 			this.tracerBoxes = List.of();
+			this.chunkCache.clear();
 			this.refreshTimer = 0;
 		}
 
@@ -130,6 +143,26 @@ public class StorageEspModule extends KapyModule {
 		return this.tracerThickness.value().floatValue();
 	}
 
+	public boolean throughWalls() {
+		return this.throughWalls.value();
+	}
+
+	public boolean glow() {
+		return this.glow.value();
+	}
+
+	public float fillAlpha() {
+		return this.fillAlpha.value().floatValue() / 100.0F;
+	}
+
+	public double maxDistance() {
+		return this.maxDistance.value();
+	}
+
+	public float fadeSpeed() {
+		return this.fadeSpeed.value().floatValue();
+	}
+
 	private void refresh(Minecraft minecraft) {
 		ClientLevel level = minecraft.level;
 		if (level == null || minecraft.player == null) {
@@ -138,10 +171,12 @@ public class StorageEspModule extends KapyModule {
 			return;
 		}
 
-		int radius = Math.min(8, Math.max(2, minecraft.options.renderDistance().get()));
+		int wantedRadius = (int) Math.ceil(this.maxDistance() / 16.0) + 1;
+		int radius = Math.max(2, Math.min(minecraft.options.renderDistance().get(), wantedRadius));
 		int centerChunkX = minecraft.player.blockPosition().getX() >> 4;
 		int centerChunkZ = minecraft.player.blockPosition().getZ() >> 4;
 		ClientChunkCache cache = level.getChunkSource();
+		long now = System.currentTimeMillis();
 		List<Box> found = new ArrayList<>();
 
 		for (int chunkX = centerChunkX - radius; chunkX <= centerChunkX + radius; chunkX++) {
@@ -151,41 +186,16 @@ public class StorageEspModule extends KapyModule {
 					continue;
 				}
 
-				LevelChunkSection[] sections = chunk.getSections();
-				int minSectionY = chunk.getMinY() >> 4;
-				int baseX = chunkX << 4;
-				int baseZ = chunkZ << 4;
-
-				for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-					LevelChunkSection section = sections[sectionIndex];
-					if (section == null || section.hasOnlyAir() || !section.maybeHas(this::isTarget)) {
-						continue;
-					}
-
-					int baseY = (minSectionY + sectionIndex) << 4;
-					for (int y = 0; y < 16; y++) {
-						for (int z = 0; z < 16; z++) {
-							for (int x = 0; x < 16; x++) {
-								BlockState state = section.getBlockState(x, y, z);
-								int color = this.colorFor(state);
-								if (color == NONE) {
-									continue;
-								}
-
-								int worldX = baseX + x;
-								int worldY = baseY + y;
-								int worldZ = baseZ + z;
-								found.add(new Box(new AABB(worldX, worldY, worldZ,
-										worldX + 1.0, worldY + 1.0, worldZ + 1.0), color, this.labelFor(state)));
-
-								if (found.size() >= MAX_BOXES) {
-									this.publish(found, minecraft.player.position());
-									return;
-								}
-							}
-						}
-					}
+				long chunkKey = ChunkPos.asLong(chunkX, chunkZ);
+				ChunkSnapshot snapshot = this.chunkCache.get(chunkKey);
+				if (snapshot != null && now - snapshot.builtAtMillis() < CHUNK_CACHE_MILLIS) {
+					found.addAll(snapshot.boxes());
+					continue;
 				}
+
+				List<Box> scanned = this.scanChunk(chunk, chunkX, chunkZ);
+				this.chunkCache.put(chunkKey, new ChunkSnapshot(scanned, now));
+				found.addAll(scanned);
 			}
 		}
 
@@ -193,23 +203,64 @@ public class StorageEspModule extends KapyModule {
 	}
 
 	/**
-	 * Nearest first, so the renderer's per-frame draw cap always favours the
-	 * storage a player is actually standing next to.
+	 * Scans one chunk once and caches its static storage boxes. The short cache
+	 * lifetime picks up placed or broken storage without rescanning every chunk
+	 * on every render frame.
+	 */
+	private List<Box> scanChunk(LevelChunk chunk, int chunkX, int chunkZ) {
+		LevelChunkSection[] sections = chunk.getSections();
+		int minSectionY = chunk.getMinY() >> 4;
+		int baseX = chunkX << 4;
+		int baseZ = chunkZ << 4;
+		List<Box> found = new ArrayList<>();
+
+		for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
+			LevelChunkSection section = sections[sectionIndex];
+			if (section == null || section.hasOnlyAir() || !section.maybeHas(this::isTarget)) {
+				continue;
+			}
+
+			int baseY = (minSectionY + sectionIndex) << 4;
+			for (int y = 0; y < 16; y++) {
+				for (int z = 0; z < 16; z++) {
+					for (int x = 0; x < 16; x++) {
+						BlockState state = section.getBlockState(x, y, z);
+						int color = this.colorFor(state);
+						if (color == NONE) {
+							continue;
+						}
+
+						int worldX = baseX + x;
+						int worldY = baseY + y;
+						int worldZ = baseZ + z;
+						found.add(new Box(new AABB(worldX, worldY, worldZ,
+								worldX + 1.0, worldY + 1.0, worldZ + 1.0), color, this.labelFor(state)));
+					}
+				}
+			}
+		}
+		return found;
+	}
+
+	/**
+	 * Nearest first, with no draw cap: the renderer's distance and frustum checks
+	 * decide which boxes are submitted.
 	 */
 	private void publish(List<Box> found, Vec3 from) {
 		List<Box> sorted = new ArrayList<>(found);
 		sorted.sort(Comparator.comparingDouble(box -> {
-			Vec3 center = box.bounds().getCenter();
-			double dx = center.x - from.x;
-			double dy = center.y - from.y;
-			double dz = center.z - from.z;
+			AABB bounds = box.bounds();
+			double centerX = (bounds.minX + bounds.maxX) * 0.5;
+			double centerY = (bounds.minY + bounds.maxY) * 0.5;
+			double centerZ = (bounds.minZ + bounds.maxZ) * 0.5;
+			double dx = centerX - from.x;
+			double dy = centerY - from.y;
+			double dz = centerZ - from.z;
 			return dx * dx + dy * dy + dz * dz;
 		}));
 
 		this.boxes = List.copyOf(sorted);
-		this.tracerBoxes = sorted.size() <= MAX_TRACERS
-				? List.copyOf(sorted)
-				: List.copyOf(sorted.subList(0, MAX_TRACERS));
+		this.tracerBoxes = this.boxes;
 	}
 
 	private boolean isTarget(BlockState state) {

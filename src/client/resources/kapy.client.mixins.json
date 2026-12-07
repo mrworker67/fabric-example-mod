@@ -6,6 +6,7 @@
 		"CameraMixin",
 		"ClientPacketListenerMixin",
 		"EntityTurnMixin",
+		"EspWorldMixin",
 		"GameRendererMixin",
 		"ItemEntityRendererMixin",
 		"ItemInHandRendererMixin",

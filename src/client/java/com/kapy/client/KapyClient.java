@@ -63,9 +63,9 @@ public class KapyClient implements ClientModInitializer {
 		WorldRenderEvents.BEFORE_ENTITIES.register(AuroraSkyRenderer::render);
 		WorldRenderEvents.BEFORE_ENTITIES.register(CosmeticsRenderer::render);
 
-		// ESP is projected in screen space and painted with the GUI pipeline. The
-		// world pass never displayed it, and this path cannot lose its transform.
-		HudElementRegistry.addFirst(Kapy.id("esp"), (graphics, deltaTracker) -> EspRenderer.render(graphics));
+		// Boxes, glows and tracers are submitted by the world-pass mixin. Only
+		// labels and health bars use the HUD pipeline.
+		HudElementRegistry.addFirst(Kapy.id("esp"), (graphics, deltaTracker) -> EspRenderer.renderOverlay(graphics));
 		HudElementRegistry.addLast(Kapy.id("hud"), (graphics, deltaTracker) -> HudRenderer.render(graphics));
 		// Registered after the HUD so the guardian alert is drawn over the cards,
 		// not stacked underneath them.
