@@ -24,12 +24,12 @@ public final class HudRenderer {
 	public static final int LINE_HEIGHT = 9;
 	public static final int VALUE_ROW = LABEL_HEIGHT + ROW_GAP;
 
-	private static final int SHADOW = 0x3A000000;
-	private static final int BORDER = 0xFF1B1B23;
-	private static final int FILL = 0xF20B0B0F;
-	private static final int SHEEN = 0x1CFFFFFF;
-	private static final int ACCENT = 0x00F4F4F6;
-	private static final int ACCENT_MID = 0x7AF4F4F6;
+	private static final int SHADOW = 0x55000000;
+	private static final int BORDER = 0xFF272936;
+	private static final int FILL = 0xF2111218;
+	private static final int SHEEN = 0x18FFFFFF;
+	private static final int ACCENT = 0x004D7CFF;
+	private static final int ACCENT_MID = 0xCC4D7CFF;
 
 	private HudRenderer() {
 	}
@@ -113,6 +113,8 @@ public final class HudRenderer {
 		int gradient = Math.max(6, height / 2);
 		graphics.fillGradient(x + 2, y + height - gradient, x + width - 2, y + height - 2,
 				0x00000000, 0x38000000);
+		graphics.fillGradient(x + 2, y + 1, x + width - 2, y + Math.min(9, height / 2),
+				0x164D7CFF, 0x004D7CFF);
 		graphics.fill(x + 5, y + 1, x + width - 5, y + 2, SHEEN);
 
 		if (height > 16) {
