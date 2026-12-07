@@ -75,8 +75,10 @@ public class KapyClient implements ClientModInitializer {
 	}
 
 	private static void toggle(Minecraft client) {
-		if (client.screen instanceof KapyScreen) {
-			client.setScreen(null);
+		if (client.screen instanceof KapyScreen screen) {
+			// Run the real close path so pending edits are saved and the exit
+			// animation is not bypassed.
+			screen.onClose();
 		} else if (client.screen == null) {
 			client.setScreen(new KapyScreen());
 		}

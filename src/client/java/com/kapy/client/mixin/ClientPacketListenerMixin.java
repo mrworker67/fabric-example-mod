@@ -7,8 +7,12 @@ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
 import net.minecraft.network.protocol.game.ClientboundBlockEventPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
@@ -80,6 +84,30 @@ public class ClientPacketListenerMixin {
 	@Inject(method = "handleBlockUpdate", at = @At("TAIL"))
 	private void kapy$blockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo callback) {
 		Modules.ANTI_VANISH.onBlockUpdate(packet);
+		Modules.SUS_CHUNK_FINDER.onBlockUpdate(packet.getPos().getX(), packet.getPos().getZ());
+	}
+
+	@Inject(method = "handleLevelChunkWithLight", at = @At("TAIL"))
+	private void kapy$levelChunk(ClientboundLevelChunkWithLightPacket packet, CallbackInfo callback) {
+		Modules.SUS_CHUNK_FINDER.onChunkData(packet.getX(), packet.getZ());
+	}
+
+	@Inject(method = "handleLightUpdatePacket", at = @At("TAIL"))
+	private void kapy$lightUpdate(ClientboundLightUpdatePacket packet, CallbackInfo callback) {
+		Modules.SUS_CHUNK_FINDER.onLightUpdate(packet.getX(), packet.getZ());
+	}
+
+	@Inject(method = "handleForgetLevelChunk", at = @At("TAIL"))
+	private void kapy$forgetChunk(ClientboundForgetLevelChunkPacket packet, CallbackInfo callback) {
+		Modules.SUS_CHUNK_FINDER.onChunkUnload(packet.pos().x, packet.pos().z);
+	}
+
+	@Inject(method = "handleChunkBlocksUpdate", at = @At("TAIL"))
+	private void kapy$chunkBlocksUpdate(ClientboundSectionBlocksUpdatePacket packet, CallbackInfo callback) {
+		if (!Modules.SUS_CHUNK_FINDER.isEnabled()) {
+			return;
+		}
+		packet.runUpdates((pos, state) -> Modules.SUS_CHUNK_FINDER.onBlockUpdate(pos.getX(), pos.getZ()));
 	}
 
 	@Inject(method = "handleSetPlayerTeamPacket", at = @At("TAIL"))

@@ -5,7 +5,9 @@ import com.kapy.client.module.Modules;
 import com.kapy.client.module.modules.AntiVanishModule;
 import com.kapy.client.module.modules.PlayerEspModule;
 import com.kapy.client.module.modules.StorageEspModule;
+import com.kapy.client.module.modules.SusChunkFinderModule;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 
 import net.minecraft.client.Camera;
@@ -28,6 +30,7 @@ import org.joml.Vector3fc;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -49,6 +52,8 @@ public final class EspRenderer {
 	private static final int KIND_STORAGE = 0;
 	private static final int KIND_PLAYER = 1;
 	private static final int KIND_VANISH = 2;
+	private static final int KIND_SUS_CHUNK = 3;
+	private static final int KIND_SUS_CLUSTER = 4;
 
 	private static final float BASE_STROKE_PIXELS = 1.5F;
 	private static final float GLOW_SCALE = 3.0F;
@@ -61,10 +66,13 @@ public final class EspRenderer {
 	private static final Map<UUID, Target> PLAYER_TARGETS = new HashMap<>();
 	private static final Long2IntOpenHashMap STORAGE_TARGETS = new Long2IntOpenHashMap();
 	private static final Long2IntOpenHashMap VANISH_TARGETS = new Long2IntOpenHashMap();
+	private static final Long2IntOpenHashMap SUS_CHUNK_TARGETS = new Long2IntOpenHashMap();
+	private static final Long2IntOpenHashMap SUS_CLUSTER_TARGETS = new Long2IntOpenHashMap();
 	private static final String[] DISTANCE_TEXT = new String[MAX_DISTANCE_TEXT];
 
 	private static Target[] targets = new Target[256];
 	private static int targetCount;
+	private static final IntArrayList FREE_TARGET_SLOTS = new IntArrayList();
 	private static ClientLevel lastLevel;
 
 	private static Matrix4f viewMatrix;
@@ -140,6 +148,7 @@ public final class EspRenderer {
 			updatePlayers(minecraft, frustum);
 			updateStorage(frustum);
 			updateVanish(frustum);
+			updateSusChunks(frustum);
 		}
 
 		finishFrame(frustum, frameNow);
@@ -156,7 +165,8 @@ public final class EspRenderer {
 		}
 
 		Minecraft minecraft = Minecraft.getInstance();
-		if (minecraft.level == null || minecraft.player == null || frameWidth <= 0 || frameHeight <= 0) {
+		if (minecraft.options.hideGui || minecraft.level == null || minecraft.player == null
+				|| frameWidth <= 0 || frameHeight <= 0) {
 			return;
 		}
 
@@ -189,7 +199,11 @@ public final class EspRenderer {
 			if (target.health >= 0.0F) {
 				drawHealthBar(graphics, projectedX, projectedY, target.health, target.alpha);
 			}
-			if (target.labelVisible && !target.label.isEmpty()) {
+			if (target.labelVisible && target.labelLines != null) {
+				drawSusLabel(graphics, font, projectedX, projectedY,
+						target.labelLines, target.labelStyle, target.color,
+						target.alpha * target.distanceAlpha);
+			} else if (target.labelVisible && !target.label.isEmpty()) {
 				if (target.kind == KIND_PLAYER) {
 					drawPlayerTag(graphics, font, projectedX, projectedY,
 							target.label, target.distanceText, target.color, target.alpha);
@@ -201,6 +215,11 @@ public final class EspRenderer {
 		}
 
 		graphics.pose().popMatrix();
+
+		// The scanner is a normal HUD widget, drawn in logical GUI pixels after
+		// the ESP label pass has restored the GUI pose.
+		Modules.SUS_CHUNK_FINDER.renderScanner(graphics, font,
+				Math.max(1, frameWidth / guiScale), Math.max(1, frameHeight / guiScale));
 	}
 
 	private static void updatePlayers(Minecraft minecraft, Frustum frustum) {
@@ -290,7 +309,7 @@ public final class EspRenderer {
 			if (slot == 0) {
 				target = allocateTarget();
 				target.kind = KIND_STORAGE;
-				STORAGE_TARGETS.put(key, targetCount);
+				STORAGE_TARGETS.put(key, target.slot);
 			} else {
 				target = targets[slot - 1];
 			}
@@ -333,7 +352,7 @@ public final class EspRenderer {
 			if (slot == 0) {
 				target = allocateTarget();
 				target.kind = KIND_VANISH;
-				VANISH_TARGETS.put(key, targetCount);
+				VANISH_TARGETS.put(key, target.slot);
 			} else {
 				target = targets[slot - 1];
 			}
@@ -345,6 +364,94 @@ public final class EspRenderer {
 					module.fillAlpha(), BASE_STROKE_PIXELS * distanceScale, BASE_STROKE_PIXELS * distanceScale, -1.0F,
 					distance, fadeDuration, frameId);
 		}
+	}
+
+	private static void updateSusChunks(Frustum frustum) {
+		SusChunkFinderModule module = Modules.SUS_CHUNK_FINDER;
+		if (!module.isEnabled()) {
+			return;
+		}
+
+		double maxDistance = module.maxRenderDistance();
+		double maxDistanceSquared = maxDistance * maxDistance;
+		float fadeDuration = fadeDurationNanos(1.0F);
+
+		List<SusChunkFinderModule.Chunk> chunks = module.chunks();
+		for (int chunkIndex = 0; chunkIndex < chunks.size(); chunkIndex++) {
+			SusChunkFinderModule.Chunk chunk = chunks.get(chunkIndex);
+			AABB box = chunk.box();
+			if (box == null) {
+				continue;
+			}
+			double centerX = (box.minX + box.maxX) * 0.5;
+			double centerY = (box.minY + box.maxY) * 0.5;
+			double centerZ = (box.minZ + box.maxZ) * 0.5;
+			double distanceSquared = squaredDistance(centerX, centerY, centerZ);
+			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box)) {
+				continue;
+			}
+
+			int slot = SUS_CHUNK_TARGETS.get(chunk.key());
+			Target target;
+			if (slot == 0) {
+				target = allocateTarget();
+				target.kind = KIND_SUS_CHUNK;
+				SUS_CHUNK_TARGETS.put(chunk.key(), target.slot);
+			} else {
+				target = targets[slot - 1];
+			}
+
+			double distance = Math.sqrt(distanceSquared);
+			float stroke = BASE_STROKE_PIXELS * widthScale(distance);
+			target.update(box, chunk.color(), "", false, true, false, true, true, 0.07F,
+					stroke, stroke, -1.0F, distance, fadeDuration, frameId);
+			target.setDistanceAlpha(distanceAlpha(module, distance));
+		}
+
+		List<SusChunkFinderModule.Cluster> clusters = module.clusters();
+		for (int clusterIndex = 0; clusterIndex < clusters.size(); clusterIndex++) {
+			SusChunkFinderModule.Cluster cluster = clusters.get(clusterIndex);
+			AABB marker = cluster.marker();
+			if (marker == null) {
+				continue;
+			}
+			double centerX = (marker.minX + marker.maxX) * 0.5;
+			double centerY = (marker.minY + marker.maxY) * 0.5;
+			double centerZ = (marker.minZ + marker.maxZ) * 0.5;
+			double distanceSquared = squaredDistance(centerX, centerY, centerZ);
+			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(marker)) {
+				continue;
+			}
+
+			int slot = SUS_CLUSTER_TARGETS.get(cluster.id());
+			Target target;
+			if (slot == 0) {
+				target = allocateTarget();
+				target.kind = KIND_SUS_CLUSTER;
+				SUS_CLUSTER_TARGETS.put(cluster.id(), target.slot);
+			} else {
+				target = targets[slot - 1];
+			}
+
+			double distance = Math.sqrt(distanceSquared);
+			float stroke = BASE_STROKE_PIXELS * widthScale(distance);
+			target.update(marker, SusChunkFinderModule.tierColor(cluster.percent()), "", true, false,
+					module.tracers(), true, true,
+					0.0F, stroke, stroke, -1.0F, distance, fadeDuration, frameId);
+			target.setSusLabel(cluster.labelLines(),
+					module.labelStyle() == SusChunkFinderModule.Style.LOGO ? 1 : 0);
+			target.setTracerEnd(cluster.tracerEnd());
+			target.setDistanceAlpha(distanceAlpha(module, distance));
+		}
+	}
+
+	private static float distanceAlpha(SusChunkFinderModule module, double distance) {
+		double start = module.fadeStartDistance();
+		double end = module.maxRenderDistance();
+		if (distance <= start || end <= start) {
+			return 1.0F;
+		}
+		return (float) Math.max(0.0, Math.min(1.0, (end - distance) / (end - start)));
 	}
 
 	private static void finishFrame(Frustum frustum, long now) {
@@ -361,12 +468,44 @@ public final class EspRenderer {
 				submit(target);
 			}
 		}
+		pruneTargets();
+	}
+
+	/**
+	 * Releases faded targets and their map entries. Without this, every chunk or
+	 * container ever seen would stay in the frame loop for the rest of the session.
+	 */
+	private static void pruneTargets() {
+		PLAYER_TARGETS.entrySet().removeIf(entry -> isDeadTarget(entry.getValue()));
+		STORAGE_TARGETS.long2IntEntrySet().removeIf(entry -> isDeadSlot(entry.getIntValue()));
+		VANISH_TARGETS.long2IntEntrySet().removeIf(entry -> isDeadSlot(entry.getIntValue()));
+		SUS_CHUNK_TARGETS.long2IntEntrySet().removeIf(entry -> isDeadSlot(entry.getIntValue()));
+		SUS_CLUSTER_TARGETS.long2IntEntrySet().removeIf(entry -> isDeadSlot(entry.getIntValue()));
+
+		for (int index = 0; index < targetCount; index++) {
+			Target target = targets[index];
+			if (isDeadTarget(target)) {
+				targets[index] = null;
+				FREE_TARGET_SLOTS.add(index);
+			}
+		}
+	}
+
+	private static boolean isDeadTarget(Target target) {
+		return target != null && !target.visible && target.alpha <= MIN_ALPHA;
+	}
+
+	private static boolean isDeadSlot(int slot) {
+		if (slot <= 0 || slot > targetCount) {
+			return true;
+		}
+		return targets[slot - 1] == null || isDeadTarget(targets[slot - 1]);
 	}
 
 	private static void submit(Target target) {
 		int color = target.color & 0xFFFFFF;
 		int colorAlpha = (target.color >>> 24) & 0xFF;
-		int strokeAlpha = Math.round(colorAlpha * target.alpha);
+		int strokeAlpha = Math.round(colorAlpha * target.alpha * target.distanceAlpha);
 		if (strokeAlpha <= 0) {
 			return;
 		}
@@ -403,11 +542,14 @@ public final class EspRenderer {
 	}
 
 	private static void submitTracer(Target target, int color, int strokeAlpha) {
-		AABB box = target.box;
-		Vec3 end = new Vec3(
-				(box.minX + box.maxX) * 0.5,
-				(box.minY + box.maxY) * 0.5,
-				(box.minZ + box.maxZ) * 0.5);
+		Vec3 end = target.tracerEnd;
+		if (end == null) {
+			AABB box = target.box;
+			end = new Vec3(
+					(box.minX + box.maxX) * 0.5,
+					(box.minY + box.maxY) * 0.5,
+					(box.minZ + box.maxZ) * 0.5);
+		}
 		float width = Math.max(0.1F, target.tracerWidth);
 
 		if (target.glow) {
@@ -428,10 +570,18 @@ public final class EspRenderer {
 	}
 
 	private static Target allocateTarget() {
+		if (!FREE_TARGET_SLOTS.isEmpty()) {
+			int index = FREE_TARGET_SLOTS.removeInt(FREE_TARGET_SLOTS.size() - 1);
+			Target target = new Target();
+			target.slot = index + 1;
+			targets[index] = target;
+			return target;
+		}
 		if (targetCount == targets.length) {
 			targets = Arrays.copyOf(targets, targets.length * 2);
 		}
 		Target target = new Target();
+		target.slot = targetCount + 1;
 		targets[targetCount] = target;
 		targetCount++;
 		return target;
@@ -444,6 +594,9 @@ public final class EspRenderer {
 		PLAYER_TARGETS.clear();
 		STORAGE_TARGETS.clear();
 		VANISH_TARGETS.clear();
+		SUS_CHUNK_TARGETS.clear();
+		SUS_CLUSTER_TARGETS.clear();
+		FREE_TARGET_SLOTS.clear();
 	}
 
 	private static long blockKey(AABB box) {
@@ -568,6 +721,56 @@ public final class EspRenderer {
 		}
 	}
 
+	private static void drawSusLabel(GuiGraphics graphics, Font font, float x, float y,
+			String[] lines, int style, int accent, float alpha) {
+		if (lines == null || lines.length == 0 || alpha <= 0.02F) {
+			return;
+		}
+
+		int padding = 4;
+		int marker = style == 1 ? 7 : 0;
+		int lineHeight = 10;
+		int contentWidth = 0;
+		for (String line : lines) {
+			contentWidth = Math.max(contentWidth, font.width(line));
+		}
+		int width = contentWidth + padding * 2 + marker;
+		int height = padding * 2 + 14 + (lines.length - 1) * lineHeight;
+		int left = Math.round(x) - width / 2;
+		int top = Math.round(y) - height - 3;
+		if (top < 1) {
+			top = Math.round(y) + 3;
+		}
+		left = Math.max(1, Math.min(frameWidth - width - 1, left));
+		top = Math.max(1, Math.min(frameHeight - height - 1, top));
+		if (width >= frameWidth) {
+			return;
+		}
+
+		KapyTheme.roundedRect(graphics, left, top, width, height, 3,
+				withAlpha(0x0A0A0E, Math.round(205.0F * alpha)));
+		if (style == 1) {
+			graphics.fill(left + 1, top + 3, left + 2, top + height - 3,
+					withAlpha(accent, Math.round(180.0F * alpha)));
+			KapyTheme.diamond(graphics, left + padding + 2, top + padding + 4, 6,
+					withAlpha(accent, Math.round(230.0F * alpha)));
+		} else {
+			graphics.fill(left + 2, top, left + width - 2, top + 1,
+					withAlpha(accent, Math.round(190.0F * alpha)));
+		}
+
+		int textX = left + padding + marker;
+		graphics.drawString(font, lines[0], textX, top + padding,
+				withAlpha(accent, Math.round(245.0F * alpha)), true);
+		graphics.fill(textX, top + padding + 11, textX + contentWidth, top + padding + 12,
+				withAlpha(0xFFFFFF, Math.round(34.0F * alpha)));
+		for (int index = 1; index < lines.length; index++) {
+			graphics.drawString(font, lines[index], textX,
+					top + padding + 14 + (index - 1) * lineHeight,
+					withAlpha(0xFFFFFF, Math.round(155.0F * alpha)), false);
+		}
+	}
+
 	private static void drawTag(GuiGraphics graphics, Font font, float x, float y,
 			String text, int accent, float alpha) {
 		if (text == null || text.isEmpty()) {
@@ -622,11 +825,15 @@ public final class EspRenderer {
 	}
 
 	private static final class Target {
+		private int slot;
 		private int kind;
 		private UUID playerId;
 		private AABB box;
 		private int color;
 		private String label = "";
+		private String[] labelLines;
+		private int labelStyle;
+		private Vec3 tracerEnd;
 		private String distanceText = "";
 		private boolean labelVisible;
 		private boolean showBox;
@@ -638,6 +845,7 @@ public final class EspRenderer {
 		private float tracerWidth;
 		private float health = -1.0F;
 		private float alpha;
+		private float distanceAlpha = 1.0F;
 		private boolean visible;
 		private long lastSeenFrame;
 		private long fadeStartNanos;
@@ -653,6 +861,10 @@ public final class EspRenderer {
 			this.box = newBox;
 			this.color = newColor;
 			this.label = newLabel == null ? "" : newLabel;
+			this.labelLines = null;
+			this.labelStyle = 0;
+			this.tracerEnd = null;
+			this.distanceAlpha = 1.0F;
 			this.labelVisible = newLabelVisible;
 			this.showBox = newShowBox;
 			this.tracers = newTracers;
@@ -671,6 +883,19 @@ public final class EspRenderer {
 				this.lastDistance = roundedDistance;
 				this.distanceText = distanceText(roundedDistance);
 			}
+		}
+
+		private void setSusLabel(String[] lines, int style) {
+			this.labelLines = lines;
+			this.labelStyle = style;
+		}
+
+		private void setTracerEnd(Vec3 end) {
+			this.tracerEnd = end;
+		}
+
+		private void setDistanceAlpha(float alpha) {
+			this.distanceAlpha = alpha;
 		}
 
 		private void markVisible(long now) {

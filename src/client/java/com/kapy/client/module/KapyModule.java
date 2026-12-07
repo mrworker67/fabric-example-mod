@@ -65,6 +65,34 @@ public abstract class KapyModule {
 	}
 
 	/**
+	 * The settings the GUI should show. Visibility is declared on the setting
+	 * itself, so modules stay plain data holders and the GUI owns presentation.
+	 * Hidden values are still serialized and keep their last value.
+	 */
+	public List<Setting<?>> visibleSettings() {
+		List<Setting<?>> visible = new ArrayList<>(this.settings.size());
+		for (Setting<?> setting : this.settings) {
+			if (setting.isVisible()) {
+				visible.add(setting);
+			}
+		}
+		return visible;
+	}
+
+	/**
+	 * Allocation-free variant used while drawing module cards.
+	 */
+	public int visibleSettingCount() {
+		int count = 0;
+		for (Setting<?> setting : this.settings) {
+			if (setting.isVisible()) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/**
 	 * Called once per client tick so modules can ease animated values toward their targets.
 	 */
 	public void tick() {

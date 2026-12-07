@@ -17,6 +17,7 @@ import com.kapy.client.module.modules.PingModule;
 import com.kapy.client.module.modules.PlayerEspModule;
 import com.kapy.client.module.modules.StaffListModule;
 import com.kapy.client.module.modules.StorageEspModule;
+import com.kapy.client.module.modules.SusChunkFinderModule;
 import com.kapy.client.module.modules.ViewmodelModule;
 import com.kapy.client.module.modules.ZoomModule;
 
@@ -36,6 +37,7 @@ public final class Modules {
 	public static final PlayerEspModule PLAYER_ESP = new PlayerEspModule();
 	public static final AntiVanishModule ANTI_VANISH = new AntiVanishModule();
 	public static final StaffListModule STAFF_LIST = new StaffListModule();
+	public static final SusChunkFinderModule SUS_CHUNK_FINDER = new SusChunkFinderModule();
 
 	public static final CpsModule CPS = new CpsModule();
 	public static final FpsModule FPS = new FpsModule();
@@ -57,6 +59,7 @@ public final class Modules {
 			PLAYER_ESP,
 			ANTI_VANISH,
 			STAFF_LIST,
+			SUS_CHUNK_FINDER,
 			CPS,
 			FPS,
 			PING,

@@ -55,16 +55,19 @@ public class HudEditorScreen extends Screen {
 		List<HudModule> modules = HudRenderer.visibleModules();
 
 		if (modules.isEmpty()) {
-			int panelWidth = Math.min(330, this.width - 40);
+			int panelWidth = Math.max(1, Math.min(330, this.width - 40));
 			int panelHeight = 82;
 			int panelX = (this.width - panelWidth) / 2;
 			int panelY = (this.height - panelHeight) / 2;
 			KapyTheme.panel(graphics, panelX, panelY, panelWidth, panelHeight, 8,
 					KapyTheme.PANEL, KapyTheme.PANEL_BORDER);
 			KapyTheme.diamond(graphics, this.width / 2, panelY + 22, 12, KapyTheme.ACCENT);
-			graphics.drawCenteredString(this.font, "NO HUD ELEMENTS VISIBLE",
+			graphics.drawCenteredString(this.font,
+					KapyTheme.fit(this.font, "NO HUD ELEMENTS VISIBLE", Math.max(1, panelWidth - 16)),
 					this.width / 2, panelY + 38, KapyTheme.TEXT);
-			graphics.drawCenteredString(this.font, "Enable a HUD module in the HUD category first.",
+			graphics.drawCenteredString(this.font,
+					KapyTheme.fit(this.font, "Enable a HUD module in the HUD category first.",
+							Math.max(1, panelWidth - 16)),
 					this.width / 2, panelY + 52, KapyTheme.TEXT_MUTED);
 		} else {
 			for (HudModule module : modules) {
@@ -84,21 +87,28 @@ public class HudEditorScreen extends Screen {
 	}
 
 	private void renderTopBar(GuiGraphics graphics, int moduleCount, int mouseX, int mouseY) {
-		int width = Math.min(470, this.width - 28);
+		int width = Math.max(1, Math.min(470, this.width - 28));
 		int x = (this.width - width) / 2;
 		int y = 12;
 		KapyTheme.panel(graphics, x, y, width, 43, 8, KapyTheme.PANEL, KapyTheme.PANEL_BORDER);
 		graphics.fillGradient(x + 1, y + 1, x + width - 1, y + 8, 0x304D7CFF, 0x00000000);
 
-		KapyTheme.trackedText(graphics, this.font, "HUD EDITOR", x + 14, y + 11, KapyTheme.TEXT, 1);
-		String subtitle = "Drag to move  /  Scroll to resize  /  Esc to save";
-		graphics.drawString(this.font, subtitle, x + 14, y + 25, KapyTheme.TEXT_MUTED, false);
-
 		String count = moduleCount + (moduleCount == 1 ? " ELEMENT" : " ELEMENTS");
 		int countWidth = this.font.width(count);
 		int countX = x + width - countWidth - 14;
-		KapyTheme.roundedRect(graphics, countX - 8, y + 13, countWidth + 16, 17, 4, KapyTheme.ACCENT_SOFT);
-		graphics.drawString(this.font, count, countX, y + 18, KapyTheme.ACCENT_HOVER, false);
+		boolean showCount = countWidth + 16 < width;
+		int titleWidth = Math.max(1, countX - x - 24);
+		graphics.drawString(this.font, KapyTheme.fit(this.font, "HUD EDITOR", titleWidth),
+				x + 14, y + 11, KapyTheme.TEXT, false);
+		String subtitle = "Drag to move  /  Scroll to resize  /  Esc to save";
+		int subtitleWidth = Math.max(1, width - 28 - (showCount ? countWidth + 16 : 0));
+		graphics.drawString(this.font, KapyTheme.fit(this.font, subtitle, subtitleWidth),
+				x + 14, y + 25, KapyTheme.TEXT_MUTED, false);
+
+		if (showCount) {
+			KapyTheme.roundedRect(graphics, countX - 8, y + 13, countWidth + 16, 17, 4, KapyTheme.ACCENT_SOFT);
+			graphics.drawString(this.font, count, countX, y + 18, KapyTheme.ACCENT_HOVER, false);
+		}
 	}
 
 	private void renderSelection(GuiGraphics graphics, HudRenderer.Layout layout, boolean active) {
@@ -120,7 +130,7 @@ public class HudEditorScreen extends Screen {
 
 		String size = layout.width() + " x " + layout.height();
 		int textWidth = this.font.width(size);
-		int labelX = layout.x();
+		int labelX = Math.max(2, Math.min(this.width - textWidth - 14, layout.x()));
 		int labelY = layout.y() - 17;
 		if (labelY < 4) {
 			labelY = layout.y() + layout.height() + 4;
@@ -135,9 +145,9 @@ public class HudEditorScreen extends Screen {
 		String hint = moduleCount == 0
 				? "Esc to save and close"
 				: "Drag cards to move  /  Scroll over a card to resize  /  Esc to save and close";
-		int width = Math.min(this.width - 28, this.font.width(hint) + 26);
+		int width = Math.max(1, Math.min(this.width - 28, this.font.width(hint) + 26));
 		int x = (this.width - width) / 2;
-		int y = this.height - 30;
+		int y = Math.max(4, this.height - 30);
 		KapyTheme.roundedRect(graphics, x, y, width, 19, 5, 0xD90C0D13);
 		graphics.renderOutline(x, y, width, 19, KapyTheme.PANEL_BORDER);
 		graphics.drawString(this.font, KapyTheme.fit(this.font, hint, width - 12), x + 6, y + 6,

@@ -72,6 +72,7 @@ public class KapyScreen extends Screen {
 	private boolean editingHex;
 	private boolean hexFresh;
 	private String hexBuffer = "#FFFFFF";
+	private int pickerOriginalColor = 0xFFFFFFFF;
 	private PickerTarget pickerTarget = PickerTarget.NONE;
 	private float pickerHue;
 	private double moduleScroll;
@@ -86,6 +87,7 @@ public class KapyScreen extends Screen {
 	private boolean closeDispatched;
 	private float categoryTransition = 1.0F;
 	private float settingsReveal = 1.0F;
+	private List<Setting<?>> frameSettings = List.of();
 	private List<KapyModule> frameModules = List.of();
 	private boolean modulesDirty = true;
 
@@ -93,6 +95,10 @@ public class KapyScreen extends Screen {
 	private int panelY;
 	private int panelWidth;
 	private int panelHeight;
+	private int innerX;
+	private int innerY;
+	private int innerWidth;
+	private int innerHeight;
 	private int sidebarX;
 	private int sidebarY;
 	private int sidebarWidth;
@@ -133,29 +139,20 @@ public class KapyScreen extends Screen {
 		this.panelX = (this.width - this.panelWidth) / 2;
 		this.panelY = (this.height - this.panelHeight) / 2;
 
-		int innerX = this.panelX + PANEL_MARGIN;
-		int innerY = this.panelY + PANEL_MARGIN;
-		int innerWidth = this.panelWidth - PANEL_MARGIN * 2;
-		int innerHeight = this.panelHeight - PANEL_MARGIN * 2;
+		this.innerX = this.panelX + PANEL_MARGIN;
+		this.innerY = this.panelY + PANEL_MARGIN;
+		this.innerWidth = Math.max(1, this.panelWidth - PANEL_MARGIN * 2);
+		this.innerHeight = Math.max(1, this.panelHeight - PANEL_MARGIN * 2);
 
-		this.sidebarWidth = Math.max(48, Math.round(innerWidth * 0.19F));
-		this.centerWidth = Math.max(78, Math.round(innerWidth * 0.39F));
-		int settingsWidth = innerWidth - this.sidebarWidth - this.centerWidth - COLUMN_GAP * 2;
-		if (settingsWidth < 76) {
-			this.centerWidth = Math.max(70, this.centerWidth - (76 - settingsWidth));
-			settingsWidth = innerWidth - this.sidebarWidth - this.centerWidth - COLUMN_GAP * 2;
-		}
-
-		this.sidebarX = innerX;
-		this.sidebarY = innerY;
-		this.sidebarHeight = innerHeight;
-		this.centerX = this.sidebarX + this.sidebarWidth + COLUMN_GAP;
-		this.centerY = innerY;
-		this.centerHeight = innerHeight;
-		this.settingsX = this.centerX + this.centerWidth + COLUMN_GAP;
-		this.settingsY = innerY;
-		this.settingsWidth = Math.max(76, settingsWidth);
-		this.settingsHeight = innerHeight;
+		this.sidebarWidth = Math.max(44, Math.min(Math.round(this.innerWidth * 0.19F),
+				Math.max(44, this.innerWidth - 80)));
+		this.sidebarX = this.innerX;
+		this.sidebarY = this.innerY;
+		this.sidebarHeight = this.innerHeight;
+		this.centerY = this.innerY;
+		this.centerHeight = this.innerHeight;
+		this.settingsY = this.innerY;
+		this.settingsHeight = this.innerHeight;
 
 		this.sidebarHeaderHeight = Math.min(58, Math.max(43, this.sidebarHeight / 4));
 		this.categoryHeight = Math.max(16, Math.min(29,
@@ -163,12 +160,45 @@ public class KapyScreen extends Screen {
 						/ this.categories.length));
 		this.centerHeaderHeight = Math.max(66, Math.min(82, Math.round(this.centerHeight * 0.34F)));
 		this.settingsHeaderHeight = Math.max(62, Math.min(76, Math.round(this.settingsHeight * 0.32F)));
+		this.layoutColumns();
 
 		this.moduleScroll = 0.0;
 		this.moduleScrollTarget = 0.0;
 		this.settingsScroll = 0.0;
 		this.settingsScrollTarget = 0.0;
 		this.modulesDirty = true;
+	}
+
+	/**
+	 * The centre column takes the whole workspace until a module is selected.
+	 * Configuration is a settings view, not permanent chrome.
+	 */
+	private void layoutColumns() {
+		this.centerX = this.sidebarX + this.sidebarWidth + COLUMN_GAP;
+		this.centerY = this.innerY;
+		this.centerHeight = this.innerHeight;
+		this.centerWidth = Math.max(1, this.innerWidth - this.sidebarWidth - COLUMN_GAP);
+		this.settingsY = this.innerY;
+		this.settingsHeight = this.innerHeight;
+
+		int available = this.centerWidth;
+		if (this.openModule == null || available < 170) {
+			this.settingsWidth = 0;
+			this.settingsX = this.centerX + this.centerWidth + COLUMN_GAP;
+			return;
+		}
+
+		int maxSettings = Math.max(0, available - COLUMN_GAP - 70);
+		int preferred = Math.max(76, Math.round(this.innerWidth * 0.42F));
+		this.settingsWidth = Math.min(preferred, maxSettings);
+		if (this.settingsWidth < 60) {
+			this.settingsWidth = 0;
+			this.settingsX = this.centerX + available + COLUMN_GAP;
+			return;
+		}
+
+		this.centerWidth = Math.max(1, available - COLUMN_GAP - this.settingsWidth);
+		this.settingsX = this.centerX + this.centerWidth + COLUMN_GAP;
 	}
 
 	@Override
@@ -182,28 +212,27 @@ public class KapyScreen extends Screen {
 		long now = System.nanoTime();
 
 		if (this.closing) {
-			if (now - this.closeStartNanos >= CLOSE_NANOS) {
+			long elapsed = now - this.closeStartNanos;
+			if (elapsed >= CLOSE_NANOS) {
 				if (!this.closeDispatched) {
 					this.closeDispatched = true;
 					this.minecraft.setScreen(null);
 				}
 				return;
 			}
+			float fade = 1.0F - Math.min(1.0F, elapsed / (float) CLOSE_NANOS);
+			graphics.fillGradient(0, 0, this.width, this.height,
+					KapyTheme.withAlpha(0x07080C, Math.round(170.0F * fade)),
+					KapyTheme.withAlpha(0x11131A, Math.round(205.0F * fade)));
+			return;
 		}
 
 		float open = this.easeOut(Math.min(1.0F, (now - this.openStartNanos) / (float) OPEN_NANOS));
-		float close = this.closing
-				? Math.min(1.0F, (now - this.closeStartNanos) / (float) CLOSE_NANOS)
-				: 0.0F;
-		float offset = (1.0F - open) * 9.0F + close * 9.0F;
-
 		graphics.fillGradient(0, 0, this.width, this.height,
 				KapyTheme.withAlpha(0x07080C, Math.round(170.0F * open)),
 				KapyTheme.withAlpha(0x11131A, Math.round(205.0F * open)));
 
-		graphics.pose().pushMatrix();
-		graphics.pose().translate(0.0F, offset);
-
+		// No slide offset: hit-testing and scissor rectangles must match exactly.
 		KapyTheme.panel(graphics, this.panelX, this.panelY, this.panelWidth, this.panelHeight,
 				10, KapyTheme.WINDOW, KapyTheme.WINDOW_EDGE);
 		graphics.fillGradient(this.panelX + 2, this.panelY + 2, this.panelX + this.panelWidth - 2,
@@ -212,8 +241,6 @@ public class KapyScreen extends Screen {
 		this.renderSidebar(graphics, mouseX, mouseY);
 		this.renderCenter(graphics, mouseX, mouseY);
 		this.renderSettingsPanel(graphics, mouseX, mouseY);
-
-		graphics.pose().popMatrix();
 
 		if (this.editingColor != null) {
 			this.renderColorPicker(graphics, mouseX, mouseY);
@@ -231,7 +258,22 @@ public class KapyScreen extends Screen {
 		if (this.modulesDirty) {
 			this.refreshModules();
 		}
+		this.frameSettings = this.openModule == null ? List.of() : this.openModule.visibleSettings();
+		if (this.openDropdown != null && !this.frameSettings.contains(this.openDropdown)) {
+			this.openDropdown = null;
+		}
 		this.easeScroll();
+	}
+
+	private void setOpenModule(KapyModule module) {
+		if (this.openModule == module) {
+			return;
+		}
+		this.openModule = module;
+		this.openDropdown = null;
+		this.settingsReveal = module == null ? 1.0F : 0.0F;
+		this.resetSettingsScroll();
+		this.layoutColumns();
 	}
 
 	private void refreshModules() {
@@ -279,8 +321,11 @@ public class KapyScreen extends Screen {
 	private void renderLogo(GuiGraphics graphics) {
 		int logoX = this.sidebarX + 10;
 		int logoY = this.sidebarY + 10;
-		int logoWidth = Math.max(26, Math.min(82, this.sidebarWidth - 20));
-		int logoHeight = Math.max(10, Math.round(logoWidth * 30.0F / 84.0F));
+		int logoWidth = Math.min(82, this.sidebarWidth - 20);
+		if (logoWidth < 10) {
+			return;
+		}
+		int logoHeight = Math.max(1, Math.round(logoWidth * 30.0F / 84.0F));
 		graphics.blit(RenderPipelines.GUI_TEXTURED, Kapy.id("textures/gui/logo.png"),
 				logoX, logoY, 0.0F, 0.0F, logoWidth, logoHeight, 84, 30);
 	}
@@ -329,13 +374,13 @@ public class KapyScreen extends Screen {
 				? this.visibleModules().size() + " modules across every category"
 				: this.selected.description();
 		boolean hud = !search && this.selected == KapyCategory.HUD;
-		int titleMax = this.centerWidth - 20 - (hud ? 55 : 0);
+		int titleMax = this.centerWidth - 20 - (hud && this.centerWidth >= 70 ? 55 : 0);
 		KapyTheme.scaledTrackedText(graphics, this.font, KapyTheme.fit(this.font, title, Math.max(18, titleMax)),
 				this.centerX + 10, this.centerY + 12, 1.1F, KapyTheme.TEXT, 1);
 		graphics.drawString(this.font, KapyTheme.fit(this.font, description, this.centerWidth - 20),
 				this.centerX + 10, this.centerY + 28, KapyTheme.TEXT_MUTED, false);
 
-		if (hud) {
+		if (hud && this.centerWidth >= 70) {
 			int buttonX = this.centerX + this.centerWidth - 53;
 			int buttonY = this.centerY + 10;
 			boolean hover = this.isOver(mouseX, mouseY, buttonX, buttonY, 43, 16);
@@ -390,15 +435,22 @@ public class KapyScreen extends Screen {
 		List<KapyModule> modules = this.visibleModules();
 		int top = this.moduleListTop();
 		int bottom = this.moduleListBottom();
+		if (bottom <= top) {
+			return;
+		}
 
 		if (modules.isEmpty()) {
 			int cardY = top + 8;
-			KapyTheme.roundedRect(graphics, this.centerX + 8, cardY, this.centerWidth - 16, 54, 7, KapyTheme.CARD);
+			int cardWidth = Math.max(1, this.centerWidth - 16);
+			KapyTheme.roundedRect(graphics, this.centerX + 8, cardY, cardWidth, 54, 7, KapyTheme.CARD);
 			KapyTheme.diamond(graphics, this.centerX + this.centerWidth / 2, cardY + 17, 10, KapyTheme.TEXT_DIM);
-			graphics.drawCenteredString(this.font, this.searchQuery.isBlank() ? "NO MODULES" : "NO MATCHES",
+			graphics.drawCenteredString(this.font,
+					KapyTheme.fit(this.font, this.searchQuery.isBlank() ? "NO MODULES" : "NO MATCHES",
+							Math.max(1, cardWidth - 12)),
 					this.centerX + this.centerWidth / 2, cardY + 29, KapyTheme.TEXT_MUTED);
-			graphics.drawCenteredString(this.font, this.searchQuery.isBlank() ? "This category is empty."
-							: "Try a different name.",
+			graphics.drawCenteredString(this.font,
+					KapyTheme.fit(this.font, this.searchQuery.isBlank() ? "This category is empty."
+							: "Try a different name.", Math.max(1, cardWidth - 12)),
 					this.centerX + this.centerWidth / 2, cardY + 40, KapyTheme.TEXT_DIM);
 			return;
 		}
@@ -442,40 +494,49 @@ public class KapyScreen extends Screen {
 		KapyIcons.draw(graphics, module.category(), x + 10, y + 10, iconSize,
 				selectedModule ? KapyTheme.ACCENT_HOVER : KapyTheme.TEXT_DIM);
 		int textX = x + 31;
-		int textWidth = width - 45 - TOGGLE_WIDTH;
-		graphics.drawString(this.font, KapyTheme.fit(this.font, module.name(), Math.max(18, textWidth)),
+		boolean showToggle = width >= 96;
+		int textWidth = Math.max(18, width - 45 - (showToggle ? TOGGLE_WIDTH : 0));
+		graphics.drawString(this.font, KapyTheme.fit(this.font, module.name(), textWidth),
 				textX, y + 9, KapyTheme.TEXT, false);
 		graphics.drawString(this.font, KapyTheme.fit(this.font, module.description(), Math.max(18, textWidth - 2)),
 				textX, y + 23, KapyTheme.TEXT_MUTED, false);
 		if (!this.searchQuery.isBlank()) {
-			graphics.drawString(this.font, module.category().displayName().toUpperCase(Locale.ROOT),
+			graphics.drawString(this.font, KapyTheme.fit(this.font,
+					module.category().displayName().toUpperCase(Locale.ROOT), textWidth),
 					textX, y + 38, KapyTheme.ACCENT_HOVER, false);
 		} else if (module.settings().isEmpty()) {
-			graphics.drawString(this.font, "NO SETTINGS", textX, y + 38, KapyTheme.TEXT_DIM, false);
+			graphics.drawString(this.font, KapyTheme.fit(this.font, "NO SETTINGS", textWidth),
+					textX, y + 38, KapyTheme.TEXT_DIM, false);
 		} else {
-			graphics.drawString(this.font, module.settings().size() + " SETTINGS", textX, y + 38,
-					KapyTheme.TEXT_DIM, false);
+			graphics.drawString(this.font, KapyTheme.fit(this.font,
+					module.visibleSettingCount() + " SETTINGS", textWidth),
+					textX, y + 38, KapyTheme.TEXT_DIM, false);
 		}
 
-		this.drawToggle(graphics, x + width - TOGGLE_WIDTH - 10, y + 19, toggle);
+		if (showToggle) {
+			this.drawToggle(graphics, x + width - TOGGLE_WIDTH - 10, y + 19, toggle);
+		}
 	}
 
 	private void renderSettingsPanel(GuiGraphics graphics, int mouseX, int mouseY) {
+		// Configuration is a settings mode: no module selected, no right panel.
+		if (this.openModule == null || this.settingsWidth <= 0) {
+			return;
+		}
 		KapyTheme.panel(graphics, this.settingsX, this.settingsY, this.settingsWidth, this.settingsHeight,
 				7, KapyTheme.PANEL, KapyTheme.PANEL_BORDER);
 		this.renderSettingsHeader(graphics, mouseX, mouseY);
 
-		if (this.openModule == null) {
-			this.renderSettingsPlaceholder(graphics);
+		List<Setting<?>> settings = this.frameSettings;
+		int top = this.settingsListTop();
+		int bottom = this.settingsListBottom();
+		if (bottom <= top) {
 			return;
 		}
 
-		List<Setting<?>> settings = this.openModule.settings();
-		int top = this.settingsListTop();
-		int bottom = this.settingsListBottom();
-
 		if (settings.isEmpty()) {
-			graphics.drawString(this.font, "This module is a simple toggle.",
+			graphics.drawString(this.font,
+					KapyTheme.fit(this.font, "No visible settings.", Math.max(1, this.settingsWidth - 20)),
 					this.settingsX + 10, top + 12, KapyTheme.TEXT_MUTED, false);
 			return;
 		}
@@ -496,40 +557,36 @@ public class KapyScreen extends Screen {
 
 	private void renderSettingsHeader(GuiGraphics graphics, int mouseX, int mouseY) {
 		if (this.openModule == null) {
-			graphics.drawString(this.font, "CONFIGURATION", this.settingsX + 10, this.settingsY + 12,
-					KapyTheme.ACCENT_HOVER, false);
-			graphics.fill(this.settingsX + 10, this.settingsY + 25, this.settingsX + this.settingsWidth - 10,
-					this.settingsY + 26, KapyTheme.DIVIDER);
 			return;
 		}
 
 		int x = this.settingsX + 10;
-		int maxName = this.settingsWidth - 20 - TOGGLE_WIDTH - 8;
-		graphics.drawString(this.font, KapyTheme.fit(this.font, this.openModule.name(), Math.max(20, maxName)),
+		boolean showToggle = this.settingsWidth >= 100;
+		int maxName = Math.max(10, this.settingsWidth - 20 - (showToggle ? TOGGLE_WIDTH + 8 : 0));
+		graphics.drawString(this.font, KapyTheme.fit(this.font, this.openModule.name(), maxName),
 				x, this.settingsY + 12, KapyTheme.TEXT, false);
-		float toggle = this.animateToggle("module-toggle:" + this.openModule.id(), this.openModule.isEnabled());
-		this.drawToggle(graphics, this.settingsX + this.settingsWidth - TOGGLE_WIDTH - 10,
-				this.settingsY + 10, toggle);
-		graphics.drawString(this.font, KapyTheme.fit(this.font, this.openModule.description(),
-						this.settingsWidth - 20), x, this.settingsY + 27, KapyTheme.TEXT_MUTED, false);
+		if (showToggle) {
+			float toggle = this.animateToggle("module-toggle:" + this.openModule.id(), this.openModule.isEnabled());
+			this.drawToggle(graphics, this.settingsX + this.settingsWidth - TOGGLE_WIDTH - 10,
+					this.settingsY + 10, toggle);
+		}
+
+		String category = this.openModule.category().displayName().toUpperCase(Locale.ROOT);
+		int categoryWidth = this.font.width(category);
+		int descriptionWidth = Math.max(10, this.settingsWidth - 20 - categoryWidth - 8);
+		graphics.drawString(this.font, KapyTheme.fit(this.font, this.openModule.description(), descriptionWidth),
+				x, this.settingsY + 27, KapyTheme.TEXT_MUTED, false);
 		graphics.fill(x, this.settingsY + 41, this.settingsX + this.settingsWidth - 10,
 				this.settingsY + 42, KapyTheme.DIVIDER);
 		graphics.drawString(this.font, this.openModule.isEnabled() ? "ACTIVE" : "INACTIVE",
 				x, this.settingsY + 48, this.openModule.isEnabled() ? KapyTheme.ACCENT_HOVER : KapyTheme.TEXT_DIM,
 				false);
-		graphics.drawString(this.font, this.openModule.category().displayName().toUpperCase(Locale.ROOT),
-				this.settingsX + this.settingsWidth - 10 - this.font.width(
-						this.openModule.category().displayName().toUpperCase(Locale.ROOT)),
-				this.settingsY + 48, KapyTheme.TEXT_DIM, false);
-	}
-
-	private void renderSettingsPlaceholder(GuiGraphics graphics) {
-		int center = this.settingsX + this.settingsWidth / 2;
-		int top = this.settingsY + this.settingsHeaderHeight;
-		KapyTheme.diamond(graphics, center, top + 35, 14, KapyTheme.ACCENT);
-		graphics.drawCenteredString(this.font, "SELECT A MODULE", center, top + 52, KapyTheme.TEXT_MUTED);
-		graphics.drawCenteredString(this.font, "Choose a card to configure it.", center, top + 64,
-				KapyTheme.TEXT_DIM);
+		if (categoryWidth + this.font.width(this.openModule.isEnabled() ? "ACTIVE" : "INACTIVE") + 20
+				<= this.settingsWidth) {
+			graphics.drawString(this.font, category,
+					this.settingsX + this.settingsWidth - 10 - categoryWidth,
+					this.settingsY + 48, KapyTheme.TEXT_DIM, false);
+		}
 	}
 
 	private void renderSettingRow(GuiGraphics graphics, Setting<?> setting, int index, int y,
@@ -547,34 +604,46 @@ public class KapyScreen extends Screen {
 
 		int labelColor = KapyTheme.TEXT;
 		int pad = 8;
+		int labelWidth = Math.max(1, width - pad * 2);
 		if (setting instanceof BooleanSetting bool) {
-			graphics.drawString(this.font, bool.name(), x + pad, y + 7, labelColor, false);
-			graphics.drawString(this.font, bool.value() ? "Enabled" : "Disabled", x + pad, y + 20,
+			graphics.drawString(this.font, KapyTheme.fit(this.font, bool.name(),
+					Math.max(1, labelWidth - TOGGLE_WIDTH - 8)), x + pad, y + 7, labelColor, false);
+			graphics.drawString(this.font,
+					KapyTheme.fit(this.font, bool.value() ? "Enabled" : "Disabled",
+							Math.max(1, labelWidth - TOGGLE_WIDTH - 8)),
+					x + pad, y + 20,
 					bool.value() ? KapyTheme.ACCENT_HOVER : KapyTheme.TEXT_DIM, false);
 			this.drawToggle(graphics, x + width - TOGGLE_WIDTH - pad, y + 11,
 					this.animateToggle("setting-toggle:" + this.openModule.id() + ":" + bool.id(), bool.value()));
 		} else if (setting instanceof NumberSetting number) {
-			graphics.drawString(this.font, number.name(), x + pad, y + 7, labelColor, false);
 			String value = this.formatNumber(number);
-			graphics.drawString(this.font, value, x + width - pad - this.font.width(value), y + 7,
+			int valueWidth = this.font.width(value);
+			graphics.drawString(this.font, KapyTheme.fit(this.font, number.name(),
+					Math.max(1, labelWidth - valueWidth - 6)), x + pad, y + 7, labelColor, false);
+			graphics.drawString(this.font, value, x + width - pad - valueWidth, y + 7,
 					KapyTheme.ACCENT_HOVER, false);
 			int trackX = x + pad;
 			int trackY = y + 28;
 			int trackWidth = Math.max(1, width - pad * 2);
 			this.drawSlider(graphics, trackX, trackY, trackWidth, number);
 		} else if (setting instanceof ColorSetting color) {
-			graphics.drawString(this.font, color.name(), x + pad, y + 7, labelColor, false);
-			graphics.drawString(this.font, this.hex(color.value()), x + pad, y + 21, KapyTheme.TEXT_MUTED, false);
 			int swatchSize = 20;
 			int swatchX = x + width - swatchSize - pad;
+			int textWidth = Math.max(1, swatchX - (x + pad) - 6);
+			graphics.drawString(this.font, KapyTheme.fit(this.font, color.name(), textWidth),
+					x + pad, y + 7, labelColor, false);
+			graphics.drawString(this.font, KapyTheme.fit(this.font, this.hex(color.value()), textWidth),
+					x + pad, y + 21, KapyTheme.TEXT_MUTED, false);
 			KapyTheme.roundedRect(graphics, swatchX, y + 10, swatchSize, swatchSize, 4, KapyTheme.CARD_BORDER);
 			KapyTheme.roundedRect(graphics, swatchX + 1, y + 11, swatchSize - 2, swatchSize - 2, 3,
 					color.value());
 		} else if (setting instanceof EnumSetting<?> choice) {
-			graphics.drawString(this.font, choice.name(), x + pad, y + 7, labelColor, false);
+			graphics.drawString(this.font, KapyTheme.fit(this.font, choice.name(), labelWidth),
+					x + pad, y + 7, labelColor, false);
 			this.renderEnumControl(graphics, choice, x + pad, y + 19, width - pad * 2, y, mouseX, mouseY);
 		} else if (setting instanceof TextSetting text) {
-			graphics.drawString(this.font, text.name(), x + pad, y + 6, labelColor, false);
+			graphics.drawString(this.font, KapyTheme.fit(this.font, text.name(), labelWidth),
+					x + pad, y + 6, labelColor, false);
 			boolean editing = this.editingText == text;
 			this.drawTextField(graphics, x + pad, y + 20, width - pad * 2, 16,
 					editing ? text.value() + "_" : text.value(),
@@ -588,8 +657,10 @@ public class KapyScreen extends Screen {
 			boolean buttonHover = hovered;
 			KapyTheme.roundedRect(graphics, buttonX, buttonY, buttonWidth, 20, 4,
 					buttonHover ? KapyTheme.ACCENT : KapyTheme.ACCENT_SOFT);
-			graphics.drawCenteredString(this.font, button.name(), buttonX + buttonWidth / 2,
-					buttonY + 6, buttonHover ? 0xFFFFFFFF : KapyTheme.ACCENT_HOVER);
+			graphics.drawCenteredString(this.font,
+					KapyTheme.fit(this.font, button.name(), Math.max(1, buttonWidth - 8)),
+					buttonX + buttonWidth / 2, buttonY + 6,
+					buttonHover ? 0xFFFFFFFF : KapyTheme.ACCENT_HOVER);
 		}
 	}
 
@@ -600,7 +671,7 @@ public class KapyScreen extends Screen {
 		KapyTheme.roundedRect(graphics, x, y, width, 15, 4,
 				hover ? KapyTheme.CARD_HOVER : 0xFF151720);
 		graphics.renderOutline(x, y, width, 15, open ? KapyTheme.ACCENT : KapyTheme.DIVIDER);
-		String value = this.displayOption(setting.value());
+		String value = this.enumLabel(setting, setting.value());
 		graphics.drawString(this.font, KapyTheme.fit(this.font, value, width - 17), x + 6, y + 4,
 				open ? KapyTheme.TEXT : KapyTheme.TEXT_MUTED, false);
 		this.drawChevron(graphics, x + width - 11, y + 6, open, KapyTheme.TEXT_MUTED);
@@ -623,7 +694,7 @@ public class KapyScreen extends Screen {
 						KapyTheme.withAlpha(KapyTheme.ACCENT, Math.round(55 * progress)));
 			}
 			boolean active = values[i] == setting.value();
-			graphics.drawString(this.font, KapyTheme.fit(this.font, this.displayOption(values[i]), width - 12),
+			graphics.drawString(this.font, KapyTheme.fit(this.font, this.enumLabel(setting, values[i]), width - 12),
 					x + 7, optionY + 4, active ? KapyTheme.ACCENT_HOVER : KapyTheme.TEXT_MUTED,
 					false);
 		}
@@ -632,16 +703,18 @@ public class KapyScreen extends Screen {
 	private void renderNameList(GuiGraphics graphics, NameListSetting setting, int x, int y, int width,
 			int height, int mouseX, int mouseY) {
 		int pad = 8;
-		graphics.drawString(this.font, setting.name(), x + pad, y + 6, KapyTheme.TEXT, false);
 		String counter = setting.names().size() + "/" + setting.limit();
-		graphics.drawString(this.font, counter, x + width - pad - this.font.width(counter), y + 6,
+		int counterWidth = this.font.width(counter);
+		graphics.drawString(this.font, KapyTheme.fit(this.font, setting.name(),
+				Math.max(1, width - pad * 2 - counterWidth - 6)), x + pad, y + 6, KapyTheme.TEXT, false);
+		graphics.drawString(this.font, counter, x + width - pad - counterWidth, y + 6,
 				KapyTheme.TEXT_DIM, false);
 
 		int chipX = x + pad;
 		int chipY = y + 19;
 		int available = width - pad * 2;
 		for (String name : setting.names()) {
-			int chipWidth = this.font.width(name) + 13;
+			int chipWidth = this.nameChipWidth(name);
 			if (chipX > x + pad && chipX + chipWidth > x + pad + available) {
 				chipX = x + pad;
 				chipY += 14;
@@ -649,8 +722,8 @@ public class KapyScreen extends Screen {
 			boolean hover = this.isOver(mouseX, mouseY, chipX, chipY, chipWidth, 12);
 			KapyTheme.roundedRect(graphics, chipX, chipY, chipWidth, 12, 3,
 					hover ? 0x33FF6B7D : 0xFF1D1F29);
-			graphics.drawString(this.font, name, chipX + 4, chipY + 2,
-					hover ? KapyTheme.DANGER : KapyTheme.TEXT_MUTED, false);
+			graphics.drawString(this.font, KapyTheme.fit(this.font, name, Math.max(1, chipWidth - 8)),
+					chipX + 4, chipY + 2, hover ? KapyTheme.DANGER : KapyTheme.TEXT_MUTED, false);
 			chipX += chipWidth + 4;
 		}
 
@@ -704,7 +777,7 @@ public class KapyScreen extends Screen {
 
 	private void renderScrollbar(GuiGraphics graphics, int x, int top, int bottom, int contentHeight, double scroll) {
 		int viewport = bottom - top;
-		if (contentHeight <= viewport) {
+		if (viewport <= 0 || contentHeight <= viewport) {
 			return;
 		}
 		int max = contentHeight - viewport;
@@ -729,9 +802,9 @@ public class KapyScreen extends Screen {
 
 		KapyTheme.trackedText(graphics, this.font, "COLOR PICKER", layout.x() + 14, layout.y() + 12,
 				KapyTheme.TEXT, 1);
+		String moduleName = this.openModule == null ? "" : "  /  " + this.openModule.name();
 		graphics.drawString(this.font, KapyTheme.fit(this.font,
-						this.editingColor.name() + "  /  " + this.openModule.name(),
-						layout.width() - 82),
+						this.editingColor.name() + moduleName, layout.width() - 82),
 				layout.x() + 14, layout.y() + 26, KapyTheme.TEXT_MUTED, false);
 		int doneX = layout.x() + layout.width() - 46;
 		boolean doneHover = this.isOver(mouseX, mouseY, doneX, layout.y() + 10, 36, 17);
@@ -910,7 +983,7 @@ public class KapyScreen extends Screen {
 			return 0;
 		}
 		int height = 0;
-		for (Setting<?> setting : this.openModule.settings()) {
+		for (Setting<?> setting : this.frameSettings) {
 			height += this.settingRowHeight(setting) + SETTING_GAP;
 		}
 		return Math.max(0, height - SETTING_GAP);
@@ -919,8 +992,8 @@ public class KapyScreen extends Screen {
 	private int settingRowY(int index) {
 		int y = this.settingsListTop() - (int) this.settingsScroll
 				+ Math.round((1.0F - this.easeOut(this.settingsReveal)) * 4.0F);
-		for (int i = 0; i < index && this.openModule != null && i < this.openModule.settings().size(); i++) {
-			y += this.settingRowHeight(this.openModule.settings().get(i)) + SETTING_GAP;
+		for (int i = 0; i < index && i < this.frameSettings.size(); i++) {
+			y += this.settingRowHeight(this.frameSettings.get(i)) + SETTING_GAP;
 		}
 		return y;
 	}
@@ -945,12 +1018,17 @@ public class KapyScreen extends Screen {
 		return 38;
 	}
 
+	private int nameChipWidth(String name) {
+		int available = Math.max(20, this.settingsRowWidth() - 16);
+		return Math.min(available, this.font.width(name) + 13);
+	}
+
 	private int chipRows(NameListSetting setting) {
 		int available = Math.max(20, this.settingsRowWidth() - 16);
 		int rows = 1;
 		int width = 0;
 		for (String name : setting.names()) {
-			int chip = this.font.width(name) + 17;
+			int chip = this.nameChipWidth(name) + 4;
 			if (width > 0 && width + chip > available) {
 				rows++;
 				width = 0;
@@ -966,7 +1044,7 @@ public class KapyScreen extends Screen {
 		int chipX = x;
 		int chipY = rowY + 19;
 		for (String name : setting.names()) {
-			int chipWidth = this.font.width(name) + 13;
+			int chipWidth = this.nameChipWidth(name);
 			if (chipX > x && chipX + chipWidth > x + available) {
 				chipX = x;
 				chipY += 14;
@@ -1000,12 +1078,15 @@ public class KapyScreen extends Screen {
 	}
 
 	private boolean hudButtonOver(double mouseX, double mouseY) {
-		return this.selected == KapyCategory.HUD && this.searchQuery.isBlank()
+		return this.centerWidth >= 70 && this.selected == KapyCategory.HUD && this.searchQuery.isBlank()
 				&& this.isOver(mouseX, mouseY, this.hudButtonX(), this.hudButtonY(), 43, 16);
 	}
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent click, boolean doubled) {
+		if (this.closing) {
+			return true;
+		}
 		if (click.button() != 0) {
 			return super.mouseClicked(click, doubled);
 		}
@@ -1030,6 +1111,7 @@ public class KapyScreen extends Screen {
 		if (this.isOver(mouseX, mouseY, this.searchFieldX(), this.searchFieldY(),
 				this.searchFieldWidth(), 18)) {
 			this.clearInlineEditors();
+			this.openDropdown = null;
 			this.searchFocused = true;
 			return true;
 		}
@@ -1043,14 +1125,12 @@ public class KapyScreen extends Screen {
 			if (this.isOver(mouseX, mouseY, x, y, this.sidebarWidth - 12, this.categoryHeight)) {
 				if (this.selected != this.categories[i] || !this.searchQuery.isBlank()) {
 					this.selected = this.categories[i];
-					this.openModule = null;
-					this.settingsReveal = 0.0F;
-					this.openDropdown = null;
 					this.searchQuery = "";
 					this.modulesDirty = true;
 					this.categoryTransition = 0.0F;
 					this.resetModuleScroll();
-					this.resetSettingsScroll();
+					this.frameSettings = List.of();
+					this.setOpenModule(null);
 				}
 				return true;
 			}
@@ -1079,7 +1159,8 @@ public class KapyScreen extends Screen {
 			KapyModule module = modules.get(i);
 			int toggleX = x + width - TOGGLE_WIDTH - 10;
 			int toggleY = y + (CARD_HEIGHT - TOGGLE_HEIGHT) / 2;
-			boolean toggleHit = this.isOver(mouseX, mouseY, toggleX, toggleY, TOGGLE_WIDTH, TOGGLE_HEIGHT);
+			boolean toggleHit = width >= 96
+					&& this.isOver(mouseX, mouseY, toggleX, toggleY, TOGGLE_WIDTH, TOGGLE_HEIGHT);
 			if (toggleHit) {
 				module.setEnabled(!module.isEnabled());
 			} else {
@@ -1090,22 +1171,20 @@ public class KapyScreen extends Screen {
 					this.categoryTransition = 0.0F;
 					this.resetModuleScroll();
 				}
-				this.openModule = module;
-				this.settingsReveal = 0.0F;
-				this.openDropdown = null;
-				this.resetSettingsScroll();
+				this.setOpenModule(module);
 			}
 			return true;
 		}
 
-		if (this.openModule != null) {
+		if (this.openModule != null && this.settingsWidth > 0) {
 			int toggleX = this.settingsX + this.settingsWidth - TOGGLE_WIDTH - 10;
-			if (this.isOver(mouseX, mouseY, toggleX, this.settingsY + 10, TOGGLE_WIDTH, TOGGLE_HEIGHT)) {
+			if (this.settingsWidth >= 100
+					&& this.isOver(mouseX, mouseY, toggleX, this.settingsY + 10, TOGGLE_WIDTH, TOGGLE_HEIGHT)) {
 				this.openModule.setEnabled(!this.openModule.isEnabled());
 				return true;
 			}
 
-			List<Setting<?>> settings = this.openModule.settings();
+			List<Setting<?>> settings = this.frameSettings;
 			for (int i = 0; i < settings.size(); i++) {
 				int y = this.settingRowY(i);
 				int height = this.settingRowHeight(settings.get(i));
@@ -1120,6 +1199,7 @@ public class KapyScreen extends Screen {
 		}
 
 		if (!this.isOver(mouseX, mouseY, this.panelX, this.panelY, this.panelWidth, this.panelHeight)) {
+			this.openDropdown = null;
 			this.onClose();
 		}
 		return true;
@@ -1206,6 +1286,7 @@ public class KapyScreen extends Screen {
 
 	private void openColorPicker(ColorSetting color) {
 		this.editingColor = color;
+		this.pickerOriginalColor = color.value();
 		this.pickerHue = rgbToHsv(color.value())[0];
 		this.hexBuffer = this.hex(color.value());
 		this.editingHex = false;
@@ -1219,6 +1300,10 @@ public class KapyScreen extends Screen {
 		PickerLayout layout = this.pickerLayout();
 		int doneX = layout.x() + layout.width() - 46;
 		if (this.isOver(mouseX, mouseY, doneX, layout.y() + 10, 36, 17)) {
+			if (this.editingHex) {
+				this.commitHex();
+				this.editingHex = false;
+			}
 			this.finishColorPicker();
 			return true;
 		}
@@ -1269,12 +1354,20 @@ public class KapyScreen extends Screen {
 				}
 				if (this.isOver(mouseX, mouseY, presetX, presetRow, 14, 14)) {
 					this.applyPickerColor(PRESETS[i]);
+					this.pickerHue = rgbToHsv(PRESETS[i])[0];
 					this.editingHex = false;
 					return true;
 				}
 			}
 		}
 
+		if (this.isOver(mouseX, mouseY, layout.x(), layout.y(), layout.width(), layout.height())) {
+			return true;
+		}
+		if (this.editingHex) {
+			this.commitHex();
+			this.editingHex = false;
+		}
 		this.finishColorPicker();
 		return true;
 	}
@@ -1284,7 +1377,19 @@ public class KapyScreen extends Screen {
 		this.pickerTarget = PickerTarget.NONE;
 		this.draggingRgb = -1;
 		this.editingHex = false;
+		this.hexFresh = false;
 		ModuleManager.save();
+	}
+
+	private void cancelColorPicker() {
+		if (this.editingColor != null) {
+			this.editingColor.set(this.pickerOriginalColor);
+		}
+		this.editingColor = null;
+		this.pickerTarget = PickerTarget.NONE;
+		this.draggingRgb = -1;
+		this.editingHex = false;
+		this.hexFresh = false;
 	}
 
 	private void updatePickerColor(double mouseX, double mouseY) {
@@ -1340,6 +1445,9 @@ public class KapyScreen extends Screen {
 
 	@Override
 	public boolean mouseDragged(MouseButtonEvent click, double dragX, double dragY) {
+		if (this.closing) {
+			return true;
+		}
 		if (click.button() == 0) {
 			if (this.editingColor != null) {
 				if (this.pickerTarget != PickerTarget.NONE) {
@@ -1359,6 +1467,9 @@ public class KapyScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent click) {
+		if (this.closing) {
+			return true;
+		}
 		if (click.button() == 0) {
 			if (this.draggingNumber != null) {
 				this.draggingNumber = null;
@@ -1377,7 +1488,7 @@ public class KapyScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-		if (this.editingColor != null || verticalAmount == 0.0) {
+		if (this.closing || this.editingColor != null || verticalAmount == 0.0) {
 			return true;
 		}
 		if (this.isOver(mouseX, mouseY, this.centerX, this.moduleListTop(), this.centerWidth,
@@ -1386,8 +1497,8 @@ public class KapyScreen extends Screen {
 					this.maxModuleScroll()));
 			return true;
 		}
-		if (this.isOver(mouseX, mouseY, this.settingsX, this.settingsListTop(), this.settingsWidth,
-				this.settingsListBottom() - this.settingsListTop())) {
+		if (this.settingsWidth > 0 && this.isOver(mouseX, mouseY, this.settingsX, this.settingsListTop(),
+				this.settingsWidth, this.settingsListBottom() - this.settingsListTop())) {
 			this.settingsScrollTarget = Math.max(0.0, Math.min(this.settingsScrollTarget - verticalAmount * 24.0,
 					this.maxSettingsScroll()));
 			return true;
@@ -1397,15 +1508,23 @@ public class KapyScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
+		if (this.closing) {
+			return true;
+		}
 		if (this.editingColor != null && event.isEscape()) {
-			this.finishColorPicker();
+			if (this.editingHex) {
+				this.editingHex = false;
+				this.hexBuffer = this.hex(this.editingColor.value());
+			} else {
+				this.cancelColorPicker();
+			}
 			return true;
 		}
 
 		if (this.editingHex) {
-			if (event.isEscape() || event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
-				this.editingHex = false;
+			if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
 				this.commitHex();
+				this.editingHex = false;
 				return true;
 			}
 			if (event.key() == GLFW.GLFW_KEY_BACKSPACE) {
@@ -1419,6 +1538,9 @@ public class KapyScreen extends Screen {
 			}
 			return true;
 		}
+		if (this.editingColor != null) {
+			return true;
+		}
 
 		if (this.editingNames != null) {
 			if (event.isEscape()) {
@@ -1429,8 +1551,7 @@ public class KapyScreen extends Screen {
 			if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
 				if (this.nameBuffer.isEmpty()) {
 					this.editingNames = null;
-				} else {
-					this.editingNames.add(this.nameBuffer);
+				} else if (this.editingNames.add(this.nameBuffer)) {
 					this.nameBuffer = "";
 					ModuleManager.save();
 				}
@@ -1489,9 +1610,7 @@ public class KapyScreen extends Screen {
 
 		if (event.isEscape()) {
 			if (this.openModule != null) {
-				this.openModule = null;
-				this.openDropdown = null;
-				this.resetSettingsScroll();
+				this.setOpenModule(null);
 			} else if (!this.searchQuery.isEmpty()) {
 				this.searchQuery = "";
 				this.modulesDirty = true;
@@ -1506,6 +1625,9 @@ public class KapyScreen extends Screen {
 
 	@Override
 	public boolean charTyped(CharacterEvent event) {
+		if (this.closing) {
+			return true;
+		}
 		int codepoint = event.codepoint();
 		if (this.editingHex) {
 			char character = (char) codepoint;
@@ -1521,9 +1643,13 @@ public class KapyScreen extends Screen {
 					this.hexBuffer += character;
 					if (this.hexBuffer.replace("#", "").length() == 6) {
 						this.commitHex();
+						this.editingHex = false;
 					}
 				}
 			}
+			return true;
+		}
+		if (this.editingColor != null) {
 			return true;
 		}
 		if (this.editingNames != null) {
@@ -1679,6 +1805,12 @@ public class KapyScreen extends Screen {
 
 	private String hex(int color) {
 		return String.format(Locale.ROOT, "#%06X", color & 0xFFFFFF);
+	}
+
+	@SuppressWarnings({"rawtypes", "unchecked"})
+	private String enumLabel(EnumSetting<?> setting, Enum<?> value) {
+		String custom = ((EnumSetting) setting).label(value);
+		return custom == null ? this.displayOption(value) : custom;
 	}
 
 	private String displayOption(Enum<?> value) {
