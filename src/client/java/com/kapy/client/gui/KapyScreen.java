@@ -172,11 +172,14 @@ public class KapyScreen extends Screen {
 		this.centerX = this.sidebarX + this.sidebarWidth + COLUMN_GAP;
 		this.centerY = this.innerY;
 		this.centerHeight = this.innerHeight;
-		this.centerWidth = Math.max(1, this.innerWidth - this.sidebarWidth - COLUMN_GAP);
+		// Always start from the full workspace. Using the current centre width
+		// here meant closing the settings panel left the list permanently
+		// squeezed into the narrower column.
+		int available = Math.max(1, this.innerWidth - this.sidebarWidth - COLUMN_GAP);
+		this.centerWidth = available;
 		this.settingsY = this.innerY;
 		this.settingsHeight = this.innerHeight;
 
-		int available = this.centerWidth;
 		if (this.openModule == null || available < 170) {
 			this.settingsWidth = 0;
 			this.settingsX = this.centerX + this.centerWidth + COLUMN_GAP;
@@ -1225,35 +1228,40 @@ public class KapyScreen extends Screen {
 		List<KapyModule> modules = this.visibleModules();
 		int cardTop = this.moduleListTop();
 		int cardBottom = this.moduleListBottom();
-		for (int index = 0; index < modules.size(); index++) {
-			int y = this.moduleRowY(index);
-			if (y + CARD_HEIGHT < cardTop || y > cardBottom) {
-				continue;
-			}
-			int x = this.centerX + 10;
-			int width = this.centerWidth - 20;
-			if (!this.isOver(mouseX, mouseY, x, y, width, CARD_HEIGHT)) {
-				continue;
-			}
-
-			KapyModule module = modules.get(index);
-			int toggleX = x + width - TOGGLE_WIDTH - 10;
-			int toggleY = y + (CARD_HEIGHT - TOGGLE_HEIGHT) / 2;
-			boolean toggleHit = width >= 92
-					&& this.isOver(mouseX, mouseY, toggleX, toggleY, TOGGLE_WIDTH, TOGGLE_HEIGHT);
-			if (toggleHit) {
-				module.setEnabled(!module.isEnabled());
-			} else {
-				if (!this.searchQuery.isBlank()) {
-					this.selected = module.category();
-					this.searchQuery = "";
-					this.modulesDirty = true;
-					this.categoryTransition = 0.0F;
-					this.resetModuleScroll();
+		// Only cards inside the list viewport are clickable. Without this a card
+		// scrolled under the header could still be toggled by clicking the
+		// search field area.
+		if (mouseY >= cardTop && mouseY < cardBottom) {
+			for (int index = 0; index < modules.size(); index++) {
+				int y = this.moduleRowY(index);
+				if (y + CARD_HEIGHT < cardTop || y > cardBottom) {
+					continue;
 				}
-				this.setOpenModule(module);
+				int x = this.centerX + 10;
+				int width = this.centerWidth - 20;
+				if (!this.isOver(mouseX, mouseY, x, y, width, CARD_HEIGHT)) {
+					continue;
+				}
+
+				KapyModule module = modules.get(index);
+				int toggleX = x + width - TOGGLE_WIDTH - 10;
+				int toggleY = y + (CARD_HEIGHT - TOGGLE_HEIGHT) / 2;
+				boolean toggleHit = width >= 92
+						&& this.isOver(mouseX, mouseY, toggleX, toggleY, TOGGLE_WIDTH, TOGGLE_HEIGHT);
+				if (toggleHit) {
+					module.setEnabled(!module.isEnabled());
+				} else {
+					if (!this.searchQuery.isBlank()) {
+						this.selected = module.category();
+						this.searchQuery = "";
+						this.modulesDirty = true;
+						this.categoryTransition = 0.0F;
+						this.resetModuleScroll();
+					}
+					this.setOpenModule(module);
+				}
+				return true;
 			}
-			return true;
 		}
 
 		if (this.openModule != null && this.settingsWidth > 0) {

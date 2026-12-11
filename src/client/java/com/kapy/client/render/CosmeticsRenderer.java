@@ -297,7 +297,11 @@ public final class CosmeticsRenderer {
 	private static void aura(PoseStack.Pose pose, VertexConsumer vertices, Subject subject, int accent,
 			float alpha, float time, float size, Basis basis, boolean detailed) {
 		AuraStyle look = Modules.COSMETICS.auraStyle();
-		float pivotY = subject.y() + subject.height() * 0.5F;
+		if (subject.horizontal()) {
+			// Lay the whole aura along the body instead of leaving it at the feet.
+			subject = subject.relocated(subject.eyeX(), subject.eyeY(), subject.eyeZ());
+		}
+		float pivotY = subject.horizontal() ? subject.y() : subject.y() + subject.height() * 0.5F;
 		setFrame(subject.x(), pivotY, subject.z(), subject.yaw(), subject.pitch());
 
 		// Horizontal bodies (swim, crawl, elytra) get the sigil around the
@@ -636,14 +640,18 @@ public final class CosmeticsRenderer {
 	private static void wings(PoseStack.Pose pose, VertexConsumer vertices, Subject subject, int accent,
 			float alpha, float time, float size, Basis basis, boolean detailed) {
 		WingStyle look = Modules.COSMETICS.wingStyle();
-		setFrame(subject.x(), subject.y() + subject.height() * 0.78F, subject.z(), subject.yaw(), subject.pitch());
+		if (subject.horizontal()) {
+			subject = subject.relocated(subject.eyeX(), subject.eyeY(), subject.eyeZ());
+		}
+		float rootY = subject.horizontal() ? subject.y() - 0.08F * size
+				: subject.y() + subject.height() * 0.78F;
+		setFrame(subject.x(), rootY, subject.z(), subject.yaw(), subject.pitch());
 
 		float yaw = (float) Math.toRadians(subject.yaw());
 		float rightX = -Mth.cos(yaw);
 		float rightZ = -Mth.sin(yaw);
 		float backX = Mth.sin(yaw);
 		float backZ = -Mth.cos(yaw);
-		float rootY = subject.y() + subject.height() * 0.78F;
 		float flapSpeed = switch (look) {
 			case SERAPHIM -> 1.45F;
 			case PHOENIX -> 2.10F;
@@ -984,9 +992,12 @@ public final class CosmeticsRenderer {
 	private static void orbit(PoseStack.Pose pose, VertexConsumer vertices, Subject subject, int accent,
 			float alpha, float time, float size, Basis basis, boolean detailed) {
 		OrbitStyle look = Modules.COSMETICS.orbitStyle();
-		setFrame(subject.x(), subject.y() + subject.height() * 0.55F, subject.z(), subject.yaw(), subject.pitch());
+		if (subject.horizontal()) {
+			subject = subject.relocated(subject.eyeX(), subject.eyeY(), subject.eyeZ());
+		}
+		float centerY = subject.horizontal() ? subject.y() : subject.y() + subject.height() * 0.55F;
+		setFrame(subject.x(), centerY, subject.z(), subject.yaw(), subject.pitch());
 
-		float centerY = subject.y() + subject.height() * 0.55F;
 		int rings = look == OrbitStyle.PLANETS ? 3 : 1;
 		int ringSegments = detailed ? 48 : 28;
 		int trailSegments = detailed ? 14 : 7;
@@ -1329,6 +1340,10 @@ public final class CosmeticsRenderer {
 
 	private record Subject(float x, float y, float z, float yaw, float pitch, float height,
 			float eyeX, float eyeY, float eyeZ, boolean horizontal, boolean self, float fade) {
+		private Subject relocated(float newX, float newY, float newZ) {
+			return new Subject(newX, newY, newZ, this.yaw, this.pitch, this.height,
+					this.eyeX, this.eyeY, this.eyeZ, this.horizontal, this.self, this.fade);
+		}
 	}
 
 	private record Basis(Vector3f right, Vector3f up) {

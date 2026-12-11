@@ -83,6 +83,9 @@ public final class EspRenderer {
 	private static double cameraX;
 	private static double cameraY;
 	private static double cameraZ;
+	private static float forwardX;
+	private static float forwardY;
+	private static float forwardZ;
 	private static float framePartialTick;
 	private static long frameId;
 	private static long frameNow;
@@ -139,6 +142,9 @@ public final class EspRenderer {
 		frameNow = System.nanoTime();
 
 		Vector3fc look = camera.forwardVector();
+		forwardX = look.x();
+		forwardY = look.y();
+		forwardZ = look.z();
 		tracerStart = new Vec3(
 				camX + look.x() * 0.75,
 				camY + look.y() * 0.75,
@@ -256,7 +262,7 @@ public final class EspRenderer {
 			double centerY = (box.minY + box.maxY) * 0.5;
 			double centerZ = (box.minZ + box.maxZ) * 0.5;
 			double distanceSquared = squaredDistance(centerX, centerY, centerZ);
-			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box)) {
+			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box) || !inFrontOfCamera(box)) {
 				continue;
 			}
 
@@ -299,7 +305,7 @@ public final class EspRenderer {
 			double centerY = (box.minY + box.maxY) * 0.5;
 			double centerZ = (box.minZ + box.maxZ) * 0.5;
 			double distanceSquared = squaredDistance(centerX, centerY, centerZ);
-			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box)) {
+			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box) || !inFrontOfCamera(box)) {
 				continue;
 			}
 
@@ -342,7 +348,7 @@ public final class EspRenderer {
 			double centerY = (box.minY + box.maxY) * 0.5;
 			double centerZ = (box.minZ + box.maxZ) * 0.5;
 			double distanceSquared = squaredDistance(centerX, centerY, centerZ);
-			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box)) {
+			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box) || !inFrontOfCamera(box)) {
 				continue;
 			}
 
@@ -387,7 +393,7 @@ public final class EspRenderer {
 			double centerY = (box.minY + box.maxY) * 0.5;
 			double centerZ = (box.minZ + box.maxZ) * 0.5;
 			double distanceSquared = squaredDistance(centerX, centerY, centerZ);
-			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box)) {
+			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(box) || !inFrontOfCamera(box)) {
 				continue;
 			}
 
@@ -419,7 +425,7 @@ public final class EspRenderer {
 			double centerY = (marker.minY + marker.maxY) * 0.5;
 			double centerZ = (marker.minZ + marker.maxZ) * 0.5;
 			double distanceSquared = squaredDistance(centerX, centerY, centerZ);
-			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(marker)) {
+			if (distanceSquared > maxDistanceSquared || !frustum.isVisible(marker) || !inFrontOfCamera(marker)) {
 				continue;
 			}
 
@@ -464,7 +470,8 @@ public final class EspRenderer {
 				target.markHidden(now);
 			}
 			target.tick(now);
-			if (target.box != null && target.alpha >= MIN_ALPHA && frustum.isVisible(target.box)) {
+			if (target.box != null && target.alpha >= MIN_ALPHA && frustum.isVisible(target.box)
+					&& inFrontOfCamera(target.box)) {
 				submit(target);
 			}
 		}
@@ -608,6 +615,18 @@ public final class EspRenderer {
 		double dy = y - cameraY;
 		double dz = z - cameraZ;
 		return dx * dx + dy * dy + dz * dz;
+	}
+
+	/**
+	 * True only when the target's centre lies ahead of the camera. The frustum
+	 * test alone still admits boxes that straddle the near plane, which used
+	 * to draw boxes and tracers for things behind the player.
+	 */
+	private static boolean inFrontOfCamera(AABB box) {
+		double centerX = (box.minX + box.maxX) * 0.5 - cameraX;
+		double centerY = (box.minY + box.maxY) * 0.5 - cameraY;
+		double centerZ = (box.minZ + box.maxZ) * 0.5 - cameraZ;
+		return centerX * forwardX + centerY * forwardY + centerZ * forwardZ > 0.0;
 	}
 
 	private static float fadeDurationNanos(float fadeSpeed) {

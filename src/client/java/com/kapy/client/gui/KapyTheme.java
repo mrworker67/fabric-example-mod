@@ -273,7 +273,11 @@ public final class KapyTheme {
 			return text;
 		}
 		String ellipsis = "...";
-		int limit = Math.max(0, width - font.width(ellipsis));
+		if (width <= font.width(ellipsis)) {
+			// Nothing useful fits; drawing "..." would overflow the budget.
+			return "";
+		}
+		int limit = width - font.width(ellipsis);
 		StringBuilder builder = new StringBuilder();
 		for (int i = 0; i < text.length(); i++) {
 			char character = text.charAt(i);
