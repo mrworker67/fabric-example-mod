@@ -2,7 +2,12 @@ package com.kapy.client.render;
 
 import com.kapy.Kapy;
 import com.kapy.client.module.Modules;
+import com.kapy.client.module.modules.AuraStyle;
 import com.kapy.client.module.modules.CosmeticsStyle;
+import com.kapy.client.module.modules.CrownStyle;
+import com.kapy.client.module.modules.HaloStyle;
+import com.kapy.client.module.modules.OrbitStyle;
+import com.kapy.client.module.modules.WingStyle;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
@@ -12,6 +17,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.phys.Vec3;
 
 import org.joml.Vector3f;
@@ -25,11 +31,14 @@ import java.util.List;
  *
  * <p>Everything is procedural world geometry: bevelled halo bands, layered
  * feathers, faceted crown spikes and comet trails. The shapes are built around
- * each player in camera-relative space and submitted through the same custom
- * geometry path as the aurora, with additive glow and a soft white core.</p>
+ * each player and submitted through the same custom geometry path as the
+ * aurora, with additive glow and a soft white core.</p>
  *
- * <p>Remote players use a reduced-detail version, so filling a busy lobby with
- * cosmetics does not multiply the full sparkle budget by every player.</p>
+ * <p>Each cosmetic is authored in a body-space frame: the geometry is rotated
+ * around its own anchor by the player's pose pitch, so swimming, crawling and
+ * elytra flight keep hats on the head and wings on the back instead of leaving
+ * everything standing upright. Head-mounted pieces are anchored to the eye
+ * position, not the feet, which also seats the crown on the skull.</p>
  */
 public final class CosmeticsRenderer {
 	private static final float TAU = (float) (Math.PI * 2.0);
@@ -41,6 +50,17 @@ public final class CosmeticsRenderer {
 
 	/** Set after a failed frame so a broken cosmetic can never crash the client. */
 	private static volatile boolean disabled;
+
+	// Body-space frame applied to every emitted vertex. When the pitch is zero
+	// this is the identity and the primitives are untouched.
+	private static float pivotX;
+	private static float pivotY;
+	private static float pivotZ;
+	private static float axisX;
+	private static float axisY;
+	private static float axisZ;
+	private static float rotationCos = 1.0F;
+	private static float rotationSin = 0.0F;
 
 	private CosmeticsRenderer() {
 	}
@@ -166,7 +186,34 @@ public final class CosmeticsRenderer {
 		double y = Mth.lerp(partialTick, player.yOld, player.getY()) - camera.y;
 		double z = Mth.lerp(partialTick, player.zOld, player.getZ()) - camera.z;
 		float yaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
-		subjects.add(new Subject((float) x, (float) y, (float) z, yaw, player.getBbHeight(), self, fade));
+
+		// The eye position already accounts for the current pose (standing,
+		// sneaking, swimming, crawling), so it is the one stable head anchor.
+		Vec3 eye = player.getEyePosition(partialTick);
+		float eyeX = (float) (eye.x - camera.x);
+		float eyeY = (float) (eye.y - camera.y);
+		float eyeZ = (float) (eye.z - camera.z);
+
+		Pose pose = player.getPose();
+		float headPitch = Mth.lerp(partialTick, player.xRotO, player.getXRot());
+		boolean horizontal = pose == Pose.SWIMMING || pose == Pose.FALL_FLYING;
+		float pitch;
+		if (pose == Pose.SWIMMING) {
+			// The swim pose lays the whole body flat along the look direction.
+			pitch = -90.0F;
+		} else if (pose == Pose.FALL_FLYING) {
+			// Elytra pitch follows the look: diving points the body down,
+			// climbing points it up.
+			pitch = -(90.0F + headPitch);
+		} else if (player.isSprinting()) {
+			// A small lean keeps pieces attached while sprinting.
+			pitch = -6.0F;
+		} else {
+			pitch = 0.0F;
+		}
+
+		subjects.add(new Subject((float) x, (float) y, (float) z, yaw, pitch, player.getBbHeight(),
+				eyeX, eyeY, eyeZ, horizontal, self, fade));
 	}
 
 	/**
@@ -208,81 +255,162 @@ public final class CosmeticsRenderer {
 			case CROWN -> crown(pose, vertices, subject, accent, alpha, time, size, basis, detailed);
 			case ORBIT -> orbit(pose, vertices, subject, accent, alpha, time, size, basis, detailed);
 		}
+		clearFrame();
 	}
 
+	// ---------------------------------------------------------------------
+	// Body-space frame
+	// ---------------------------------------------------------------------
+
+	private static void setFrame(float px, float py, float pz, float yaw, float pitchDegrees) {
+		pivotX = px;
+		pivotY = py;
+		pivotZ = pz;
+		float yawRadians = (float) Math.toRadians(yaw);
+		axisX = -Mth.cos(yawRadians);
+		axisY = 0.0F;
+		axisZ = -Mth.sin(yawRadians);
+
+		if (Math.abs(pitchDegrees) < 0.01F) {
+			rotationCos = 1.0F;
+			rotationSin = 0.0F;
+			return;
+		}
+		float radians = (float) Math.toRadians(pitchDegrees);
+		rotationCos = Mth.cos(radians);
+		rotationSin = Mth.sin(radians);
+	}
+
+	private static void clearFrame() {
+		rotationCos = 1.0F;
+		rotationSin = 0.0F;
+	}
+
+	// ---------------------------------------------------------------------
+	// Styles
+	// ---------------------------------------------------------------------
+
 	/**
-	 * A layered ground sigil, two counter-rotating energy ribbons, three comet
-	 * trails and a crown of drifting motes.
+	 * A layered ground sigil plus body ribbons, comets and motes. The look
+	 * selector changes the ring structure, palette and extra flourishes.
 	 */
 	private static void aura(PoseStack.Pose pose, VertexConsumer vertices, Subject subject, int accent,
 			float alpha, float time, float size, Basis basis, boolean detailed) {
-		float groundY = subject.y() + 0.035F;
-		float rotation = time * 0.22F;
+		AuraStyle look = Modules.COSMETICS.auraStyle();
+		float pivotY = subject.y() + subject.height() * 0.5F;
+		setFrame(subject.x(), pivotY, subject.z(), subject.yaw(), subject.pitch());
+
+		// Horizontal bodies (swim, crawl, elytra) get the sigil around the
+		// torso instead of a ground plane under the feet.
+		float groundY = subject.horizontal() ? pivotY : subject.y() + 0.035F;
+		float speed = switch (look) {
+			case CLASSIC -> 0.22F;
+			case GLITCH -> 0.85F;
+			case PRISM -> 0.40F;
+			case INFERNO -> 0.30F;
+		};
+		float rotation = time * speed;
+		int tint = switch (look) {
+			case CLASSIC -> accent;
+			case GLITCH -> mix(accent, 0xFFFF3355, 0.30F);
+			case PRISM -> mix(accent, WHITE, 0.55F);
+			case INFERNO -> mix(accent, 0xFFFF7A2A, 0.60F);
+		};
 		int segments = detailed ? 48 : 28;
 
-		// Outer ground haze, then the crisp inner ring.
+		// Outer ground haze, then the crisp inner rings.
 		ringRibbon(vertices, pose, subject.x(), groundY, subject.z(),
 				1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
 				0.63F * size, 0.95F * size,
-				argb(accent, 0.05F * alpha), argb(accent, 0.0F), segments, rotation);
+				argb(tint, 0.05F * alpha), argb(tint, 0.0F), segments, rotation);
 		ringRibbon(vertices, pose, subject.x(), groundY + 0.008F, subject.z(),
 				1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
 				0.66F * size, 0.72F * size,
-				argb(mix(accent, WHITE, 0.35F), 0.30F * alpha), argb(accent, 0.03F * alpha),
+				argb(mix(tint, WHITE, 0.35F), 0.30F * alpha), argb(tint, 0.03F * alpha),
 				segments, -rotation * 0.7F);
 		ringRibbon(vertices, pose, subject.x(), groundY + 0.006F, subject.z(),
 				1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
 				0.47F * size, 0.50F * size,
-				argb(accent, 0.14F * alpha), argb(accent, 0.0F),
+				argb(tint, 0.14F * alpha), argb(tint, 0.0F),
 				detailed ? 36 : 24, rotation * 1.4F);
 
-		// Rune ticks around the outer ring.
-		int ticks = detailed ? 12 : 8;
-		for (int tick = 0; tick < ticks; tick++) {
-			float angle = rotation + tick * TAU / ticks;
-			float cos = Mth.cos(angle);
-			float sin = Mth.sin(angle);
-			float tangentX = -sin * 0.008F * size;
-			float tangentZ = cos * 0.008F * size;
-			float innerX = subject.x() + cos * 0.77F * size;
-			float innerZ = subject.z() + sin * 0.77F * size;
-			float outerX = subject.x() + cos * 0.88F * size;
-			float outerZ = subject.z() + sin * 0.88F * size;
-
-			quad(vertices, pose,
-					innerX - tangentX, groundY + 0.01F, innerZ - tangentZ, argb(accent, 0.18F * alpha),
-					outerX - tangentX, groundY + 0.01F, outerZ - tangentZ, argb(accent, 0.02F * alpha),
-					outerX + tangentX, groundY + 0.01F, outerZ + tangentZ, argb(accent, 0.02F * alpha),
-					innerX + tangentX, groundY + 0.01F, innerZ + tangentZ, argb(accent, 0.18F * alpha));
+		if (look == AuraStyle.PRISM) {
+			ringRibbon(vertices, pose, subject.x(), groundY + 0.010F, subject.z(),
+					1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
+					0.30F * size, 0.34F * size,
+					argb(tint, 0.42F * alpha), argb(tint, 0.0F), detailed ? 24 : 16, -rotation * 2.1F);
 		}
 
-		// Two slowly counter-rotating ribbons wrap the body.
+		// Rune ticks around the outer ring.
+		if (look != AuraStyle.GLITCH) {
+			int ticks = detailed ? 12 : 8;
+			for (int tick = 0; tick < ticks; tick++) {
+				float angle = rotation + tick * TAU / ticks;
+				float cos = Mth.cos(angle);
+				float sin = Mth.sin(angle);
+				float tangentX = -sin * 0.008F * size;
+				float tangentZ = cos * 0.008F * size;
+				float innerX = subject.x() + cos * 0.77F * size;
+				float innerZ = subject.z() + sin * 0.77F * size;
+				float outerX = subject.x() + cos * 0.88F * size;
+				float outerZ = subject.z() + sin * 0.88F * size;
+
+				quad(vertices, pose,
+						innerX - tangentX, groundY + 0.01F, innerZ - tangentZ, argb(tint, 0.18F * alpha),
+						outerX - tangentX, groundY + 0.01F, outerZ - tangentZ, argb(tint, 0.02F * alpha),
+						outerX + tangentX, groundY + 0.01F, outerZ + tangentZ, argb(tint, 0.02F * alpha),
+						innerX + tangentX, groundY + 0.01F, innerZ + tangentZ, argb(tint, 0.18F * alpha));
+			}
+		}
+
+		// Counter-rotating ribbons wrapping the body.
 		int helixSegments = detailed ? 34 : 20;
+		int ribbons = switch (look) {
+			case CLASSIC -> 2;
+			case GLITCH -> 1;
+			case PRISM -> 3;
+			case INFERNO -> 2;
+		};
 		float helixBase = subject.y() + 0.15F * size;
 		float helixHeight = subject.height() * 0.82F;
 		float helixRadius = 0.49F * size;
-		int helixBottom = argb(accent, 0.16F * alpha);
-		int helixTop = argb(accent, 0.015F * alpha);
-		helixRibbon(vertices, pose, subject.x(), subject.z(), helixBase, helixHeight, helixRadius,
-				time * 0.16F, 0.0F, 0.018F * size, helixBottom, helixTop, helixSegments);
-		helixRibbon(vertices, pose, subject.x(), subject.z(), helixBase + 0.10F * size,
-				helixHeight * 0.86F, helixRadius + 0.09F * size,
-				-time * 0.13F, PI, 0.012F * size, argb(accent, 0.10F * alpha),
-				argb(accent, 0.008F * alpha), helixSegments);
+		for (int ribbon = 0; ribbon < ribbons; ribbon++) {
+			float direction = ribbon % 2 == 0 ? 1.0F : -1.0F;
+			helixRibbon(vertices, pose, subject.x(), subject.z(),
+					helixBase + ribbon * 0.08F * size,
+					helixHeight * (1.0F - ribbon * 0.10F),
+					helixRadius + ribbon * 0.06F * size,
+					time * (0.16F + ribbon * 0.04F) * direction,
+					ribbon * (TAU / ribbons),
+					0.018F * size,
+					argb(tint, (0.16F - ribbon * 0.03F) * alpha),
+					argb(tint, 0.015F * alpha),
+					helixSegments);
+		}
 
-		// Three comet trails orbit the body at different heights.
-		int comets = detailed ? 3 : 2;
+		// Comet trails orbit the body at different heights.
+		int comets = switch (look) {
+			case CLASSIC -> detailed ? 3 : 2;
+			case GLITCH -> 2;
+			case PRISM -> 4;
+			case INFERNO -> 5;
+		};
 		int trailSegments = detailed ? 8 : 5;
 		for (int comet = 0; comet < comets; comet++) {
 			float radius = (0.54F + comet * 0.11F) * size;
 			float height = subject.y() + (0.38F + comet * 0.43F) * size;
 			float angle = time * (0.66F + comet * 0.15F) + comet * 2.1F;
 			comet(vertices, pose, subject.x(), subject.z(), height, radius, angle,
-					0.035F * size, accent, alpha, basis, trailSegments);
+					0.035F * size, tint, alpha, basis, trailSegments);
 		}
 
 		// Rising motes, each a tiny layered glow rather than a hard dot.
-		int motes = detailed ? 7 : 4;
+		int motes = switch (look) {
+			case CLASSIC -> detailed ? 7 : 4;
+			case GLITCH -> detailed ? 4 : 2;
+			case PRISM -> detailed ? 6 : 3;
+			case INFERNO -> detailed ? 10 : 5;
+		};
 		for (int mote = 0; mote < motes; mote++) {
 			float angle = time * 0.17F + mote * TAU / motes;
 			float cycle = 0.5F + 0.5F * Mth.sin(time * 0.72F + mote * 1.3F);
@@ -293,98 +421,166 @@ public final class CosmeticsRenderer {
 			float py = subject.y() + height;
 			float twinkle = 0.35F + 0.65F * (0.5F + 0.5F * Mth.sin(time * 2.2F + mote * 1.7F));
 
-			orb(vertices, pose, px, py, pz, 0.016F * size, accent, alpha * 0.55F * twinkle, basis);
+			orb(vertices, pose, px, py, pz, 0.016F * size, tint, alpha * 0.55F * twinkle, basis);
+		}
+
+		switch (look) {
+			case GLITCH -> {
+				// Flickering horizontal slices, like a corrupted hologram.
+				for (int bar = 0; bar < (detailed ? 8 : 5); bar++) {
+					float flicker = Mth.sin(time * 9.0F + bar * 2.7F);
+					if (flicker < 0.1F) {
+						continue;
+					}
+					float angle = bar * TAU / 8.0F + time * 0.6F;
+					float barY = subject.y() + (0.35F + 0.9F * ((bar * 0.37F) % 1.0F)) * size;
+					float width = (0.08F + 0.10F * flicker) * size;
+					float px = subject.x() + Mth.cos(angle) * 0.5F * size;
+					float pz = subject.z() + Mth.sin(angle) * 0.5F * size;
+					quad(vertices, pose,
+							px, barY, pz, argb(tint, 0.30F * alpha * flicker),
+							px + width, barY, pz, argb(0xFF3355, 0.06F * alpha * flicker),
+							px + width, barY + 0.02F, pz + 0.01F, argb(0xFF3355, 0.06F * alpha * flicker),
+							px, barY + 0.02F, pz + 0.01F, argb(tint, 0.30F * alpha * flicker));
+				}
+			}
+			case PRISM -> {
+				for (int shardIndex = 0; shardIndex < (detailed ? 6 : 3); shardIndex++) {
+					float angle = time * 0.9F + shardIndex * TAU / 6.0F;
+					float shardY = subject.y() + (0.4F + shardIndex % 2 * 0.5F) * size;
+					float px = subject.x() + Mth.cos(angle) * 0.55F * size;
+					float pz = subject.z() + Mth.sin(angle) * 0.55F * size;
+					shard(vertices, pose, px, shardY, pz, 0.012F * size, 0.05F * size, basis,
+							argb(tint, 0.5F * alpha), argb(tint, 0.05F * alpha));
+				}
+			}
+			case INFERNO -> {
+				for (int ember = 0; ember < (detailed ? 12 : 6); ember++) {
+					float cycle = (time * 0.45F + ember * 0.37F) % 1.0F;
+					float angle = ember * 2.4F + time * 0.3F;
+					float px = subject.x() + Mth.cos(angle) * (0.35F + cycle * 0.3F) * size;
+					float pz = subject.z() + Mth.sin(angle) * (0.35F + cycle * 0.3F) * size;
+					float py = subject.y() + cycle * 1.5F * size;
+					orb(vertices, pose, px, py, pz, 0.012F * size, mix(tint, WHITE, 0.4F),
+							alpha * (1.0F - cycle) * 0.7F, basis);
+				}
+			}
+			case CLASSIC -> {
+			}
 		}
 	}
 
 	/**
-	 * A bevelled halo band, a thin inner ring, orbiting light shards and two
-	 * moving specular glints.
+	 * A bevelled band around the head with variant-specific shards, horns or
+	 * gems. Anchored to the eye position so it rides the skull in every pose.
 	 */
 	private static void halo(PoseStack.Pose pose, VertexConsumer vertices, Subject subject, int accent,
 			float alpha, float time, float size, Basis basis, boolean detailed) {
+		HaloStyle look = Modules.COSMETICS.haloStyle();
+		setFrame(subject.eyeX(), subject.eyeY(), subject.eyeZ(), subject.yaw(), subject.pitch());
+
 		float yaw = (float) Math.toRadians(subject.yaw());
 		float rightX = -Mth.cos(yaw);
 		float rightZ = -Mth.sin(yaw);
 		float backX = Mth.sin(yaw);
 		float backZ = -Mth.cos(yaw);
 
-		float y = subject.y() + subject.height() + (0.22F + 0.02F * Mth.sin(time * 1.7F)) * size;
-		float tilt = 0.30F;
-		float cosTilt = Mth.cos(tilt);
-		float sinTilt = Mth.sin(tilt);
-		float rotation = time * 0.28F;
-		float thickness = 0.032F * size;
+		float lift = subject.horizontal() ? 0.10F : 0.24F;
+		float y = subject.eyeY() + lift * size;
+		float tilt = switch (look) {
+			case SERAPH -> 0.30F;
+			case DEMON -> 0.62F;
+			case CRYSTAL -> 0.10F;
+			case STELLAR -> 0.22F;
+		};
+		float rotation = time * switch (look) {
+			case SERAPH -> 0.28F;
+			case DEMON -> 0.46F;
+			case CRYSTAL -> 0.16F;
+			case STELLAR -> 0.34F;
+		};
+		float thickness = 0.032F * size * (look == HaloStyle.CRYSTAL ? 1.6F : 1.0F);
 		int segments = detailed ? 48 : 28;
+		int bandColor = switch (look) {
+			case SERAPH -> accent;
+			case DEMON -> mix(accent, 0xFFFF3B4A, 0.60F);
+			case CRYSTAL -> mix(accent, 0xFFBFF4FF, 0.65F);
+			case STELLAR -> mix(accent, 0xFFFFE9A8, 0.45F);
+		};
 
 		// Soft atmosphere around the metal band.
-		ringRibbon(vertices, pose, subject.x(), y, subject.z(),
+		ringRibbon(vertices, pose, subject.eyeX(), y, subject.eyeZ(),
 				rightX, rightZ, backX, backZ, tilt,
 				0.31F * size, 0.58F * size,
-				argb(accent, 0.045F * alpha), argb(accent, 0.0F),
+				argb(bandColor, 0.045F * alpha), argb(bandColor, 0.0F),
 				segments, rotation);
 
 		// Top and bottom faces of the band.
-		ringRibbon(vertices, pose, subject.x(), y + thickness * 0.5F, subject.z(),
+		ringRibbon(vertices, pose, subject.eyeX(), y + thickness * 0.5F, subject.eyeZ(),
 				rightX, rightZ, backX, backZ, tilt,
 				0.295F * size, 0.365F * size,
-				argb(mix(accent, WHITE, 0.72F), 0.80F * alpha), argb(accent, 0.15F * alpha),
+				argb(mix(bandColor, WHITE, 0.72F), 0.80F * alpha), argb(bandColor, 0.15F * alpha),
 				segments, rotation);
-		ringRibbon(vertices, pose, subject.x(), y - thickness * 0.5F, subject.z(),
+		ringRibbon(vertices, pose, subject.eyeX(), y - thickness * 0.5F, subject.eyeZ(),
 				rightX, rightZ, backX, backZ, tilt,
 				0.295F * size, 0.365F * size,
-				argb(accent, 0.10F * alpha), argb(accent, 0.0F),
+				argb(bandColor, 0.10F * alpha), argb(bandColor, 0.0F),
 				segments, rotation);
 
 		// Outer and inner walls give the band a solid, rounded profile.
-		ringWall(vertices, pose, subject.x(), y, subject.z(),
+		ringWall(vertices, pose, subject.eyeX(), y, subject.eyeZ(),
 				rightX, rightZ, backX, backZ, tilt,
 				0.365F * size, thickness,
-				argb(mix(accent, WHITE, 0.30F), 0.52F * alpha), argb(accent, 0.12F * alpha),
+				argb(mix(bandColor, WHITE, 0.30F), 0.52F * alpha), argb(bandColor, 0.12F * alpha),
 				segments, rotation);
-		ringWall(vertices, pose, subject.x(), y, subject.z(),
+		ringWall(vertices, pose, subject.eyeX(), y, subject.eyeZ(),
 				rightX, rightZ, backX, backZ, tilt,
 				0.295F * size, thickness,
-				argb(accent, 0.16F * alpha), argb(accent, 0.02F * alpha),
+				argb(bandColor, 0.16F * alpha), argb(bandColor, 0.02F * alpha),
 				segments, rotation);
 
 		// A fine white rim catches the light on the outside edge.
-		ringRibbon(vertices, pose, subject.x(), y + thickness * 0.55F, subject.z(),
+		ringRibbon(vertices, pose, subject.eyeX(), y + thickness * 0.55F, subject.eyeZ(),
 				rightX, rightZ, backX, backZ, tilt,
 				0.362F * size, 0.373F * size,
 				argb(WHITE, 0.78F * alpha), argb(WHITE, 0.0F),
 				segments, rotation);
 
 		// A second, smaller ring floats inside the main halo.
-		ringRibbon(vertices, pose, subject.x(), y + 0.045F * size, subject.z(),
+		ringRibbon(vertices, pose, subject.eyeX(), y + 0.045F * size, subject.eyeZ(),
 				rightX, rightZ, backX, backZ, tilt,
 				0.16F * size, 0.19F * size,
-				argb(mix(accent, WHITE, 0.90F), 0.65F * alpha), argb(accent, 0.0F),
+				argb(mix(bandColor, WHITE, 0.90F), 0.65F * alpha), argb(bandColor, 0.0F),
 				segments, rotation * 1.6F);
 
 		// Orbiting shards, with a faint line behind each one.
-		int shards = detailed ? 8 : 4;
-		for (int shard = 0; shard < shards; shard++) {
-			float angle = rotation * 1.2F + shard * TAU / shards;
-			float radius = (0.40F + 0.025F * Mth.sin(shard * 1.7F)) * size;
+		int shards = switch (look) {
+			case SERAPH -> detailed ? 8 : 4;
+			case DEMON -> detailed ? 5 : 3;
+			case CRYSTAL -> detailed ? 10 : 5;
+			case STELLAR -> detailed ? 14 : 7;
+		};
+		for (int shardIndex = 0; shardIndex < shards; shardIndex++) {
+			float angle = rotation * 1.2F + shardIndex * TAU / shards;
+			float radius = (0.40F + 0.025F * Mth.sin(shardIndex * 1.7F)) * size;
 			float cos = Mth.cos(angle);
 			float sin = Mth.sin(angle);
-			float px = subject.x() + (rightX * cos + backX * sin * cosTilt) * radius;
-			float pz = subject.z() + (rightZ * cos + backZ * sin * cosTilt) * radius;
-			float py = y + sin * sinTilt * radius;
-			float twinkle = 0.35F + 0.65F * (0.5F + 0.5F * Mth.sin(time * 2.8F + shard * 1.9F));
+			float px = subject.eyeX() + (rightX * cos + backX * sin * Mth.cos(tilt)) * radius;
+			float pz = subject.eyeZ() + (rightZ * cos + backZ * sin * Mth.cos(tilt)) * radius;
+			float py = y + sin * Mth.sin(tilt) * radius;
+			float twinkle = 0.35F + 0.65F * (0.5F + 0.5F * Mth.sin(time * 2.8F + shardIndex * 1.9F));
 			float shardHeight = (0.026F + 0.016F * twinkle) * size;
 
-			float prevCos = Mth.cos(angle - 0.07F);
-			float prevSin = Mth.sin(angle - 0.07F);
-			float prevX = subject.x() + (rightX * prevCos + backX * prevSin * cosTilt) * radius;
-			float prevZ = subject.z() + (rightZ * prevCos + backZ * prevSin * cosTilt) * radius;
-			float prevY = y + prevSin * sinTilt * radius;
-			line(vertices, pose, prevX, prevY, prevZ, px, py, pz,
-					0.005F * size, argb(accent, 0.28F * alpha * twinkle), basis.right());
+			float previousCos = Mth.cos(angle - 0.07F);
+			float previousSin = Mth.sin(angle - 0.07F);
+			float previousX = subject.eyeX() + (rightX * previousCos + backX * previousSin * Mth.cos(tilt)) * radius;
+			float previousZ = subject.eyeZ() + (rightZ * previousCos + backZ * previousSin * Mth.cos(tilt)) * radius;
+			float previousY = y + previousSin * Mth.sin(tilt) * radius;
+			line(vertices, pose, previousX, previousY, previousZ, px, py, pz,
+					0.005F * size, argb(bandColor, 0.28F * alpha * twinkle), basis.right());
 			shard(vertices, pose, px, py, pz, 0.007F * size, shardHeight, basis,
-					argb(mix(accent, WHITE, 0.88F), 0.80F * alpha * twinkle),
-					argb(accent, 0.10F * alpha));
+					argb(mix(bandColor, WHITE, 0.88F), 0.80F * alpha * twinkle),
+					argb(bandColor, 0.10F * alpha));
 		}
 
 		// Two specular glints make the band read as polished rather than flat.
@@ -392,29 +588,111 @@ public final class CosmeticsRenderer {
 			float angle = rotation * 2.0F + glint * PI;
 			float cos = Mth.cos(angle);
 			float sin = Mth.sin(angle);
-			float px = subject.x() + (rightX * cos + backX * sin * cosTilt) * 0.365F * size;
-			float pz = subject.z() + (rightZ * cos + backZ * sin * cosTilt) * 0.365F * size;
-			float py = y + thickness * 0.5F + sin * sinTilt * 0.365F * size;
+			float px = subject.eyeX() + (rightX * cos + backX * sin * Mth.cos(tilt)) * 0.365F * size;
+			float pz = subject.eyeZ() + (rightZ * cos + backZ * sin * Mth.cos(tilt)) * 0.365F * size;
+			float py = y + thickness * 0.5F + sin * Mth.sin(tilt) * 0.365F * size;
 			shard(vertices, pose, px, py, pz, 0.010F * size, 0.028F * size, basis,
 					argb(WHITE, 0.92F * alpha), argb(WHITE, 0.10F * alpha));
+		}
+
+		if (look == HaloStyle.DEMON) {
+			// Two horns rising from the band.
+			for (int horn = -1; horn <= 1; horn += 2) {
+				float baseAngle = horn < 0 ? 0.35F : PI - 0.35F;
+				float bx = subject.eyeX() + Mth.cos(baseAngle) * 0.30F * size;
+				float bz = subject.eyeZ() + Mth.sin(baseAngle) * 0.30F * size;
+				float tx = subject.eyeX() + Mth.cos(baseAngle) * 0.44F * size;
+				float tz = subject.eyeZ() + Mth.sin(baseAngle) * 0.44F * size;
+				triangle(vertices, pose,
+						bx - 0.03F * size, y, bz, argb(bandColor, 0.65F * alpha),
+						bx + 0.03F * size, y, bz, argb(bandColor, 0.25F * alpha),
+						tx, y + 0.16F * size, tz, argb(bandColor, 0.0F));
+			}
+		} else if (look == HaloStyle.CRYSTAL) {
+			for (int gem = 0; gem < (detailed ? 10 : 6); gem++) {
+				float angle = rotation + gem * TAU / (detailed ? 10 : 6);
+				float px = subject.eyeX() + Mth.cos(angle) * 0.33F * size;
+				float pz = subject.eyeZ() + Mth.sin(angle) * 0.33F * size;
+				shard(vertices, pose, px, y + 0.02F * size, pz, 0.010F * size, 0.035F * size, basis,
+						argb(mix(bandColor, WHITE, 0.6F), 0.7F * alpha), argb(bandColor, 0.05F * alpha));
+			}
+		} else if (look == HaloStyle.STELLAR) {
+			for (int spark = 0; spark < (detailed ? 10 : 5); spark++) {
+				float angle = time * 0.5F + spark * TAU / (detailed ? 10 : 5);
+				float px = subject.eyeX() + Mth.cos(angle) * 0.5F * size;
+				float pz = subject.eyeZ() + Mth.sin(angle) * 0.5F * size;
+				float py = y + Mth.sin(angle * 1.7F + time) * 0.10F * size;
+				float twinkle = 0.5F + 0.5F * Mth.sin(time * 3.1F + spark);
+				orb(vertices, pose, px, py, pz, 0.012F * size, bandColor, alpha * twinkle * 0.8F, basis);
+			}
 		}
 	}
 
 	/**
-	 * A continuous membrane, seven layered feathers per side, a curved leading
-	 * edge and a quiet shoulder glow.
+	 * Layered wings rooted at the upper back. The body frame keeps them on the
+	 * spine while swimming or gliding, and the look selector changes span,
+	 * feather count and silhouette.
 	 */
 	private static void wings(PoseStack.Pose pose, VertexConsumer vertices, Subject subject, int accent,
 			float alpha, float time, float size, Basis basis, boolean detailed) {
+		WingStyle look = Modules.COSMETICS.wingStyle();
+		setFrame(subject.x(), subject.y() + subject.height() * 0.78F, subject.z(), subject.yaw(), subject.pitch());
+
 		float yaw = (float) Math.toRadians(subject.yaw());
 		float rightX = -Mth.cos(yaw);
 		float rightZ = -Mth.sin(yaw);
 		float backX = Mth.sin(yaw);
 		float backZ = -Mth.cos(yaw);
 		float rootY = subject.y() + subject.height() * 0.78F;
-		float flap = Mth.sin(time * 1.45F) * 0.022F * size;
-		int segments = detailed ? 8 : 5;
-		int feathers = detailed ? 7 : 4;
+		float flapSpeed = switch (look) {
+			case SERAPHIM -> 1.45F;
+			case PHOENIX -> 2.10F;
+			case DRAGON -> 1.15F;
+			case MOTH -> 1.00F;
+		};
+		float flapAmount = look == WingStyle.MOTH ? 0.012F : 0.022F;
+		float flap = Mth.sin(time * flapSpeed) * flapAmount * size;
+
+		int segments = detailed
+				? switch (look) {
+					case SERAPHIM -> 8;
+					case PHOENIX -> 7;
+					case DRAGON -> 6;
+					case MOTH -> 6;
+				}
+				: 5;
+		int feathers = detailed
+				? switch (look) {
+					case SERAPHIM -> 7;
+					case PHOENIX -> 9;
+					case DRAGON -> 4;
+					case MOTH -> 5;
+				}
+				: switch (look) {
+					case SERAPHIM -> 4;
+					case PHOENIX -> 5;
+					case DRAGON -> 3;
+					case MOTH -> 3;
+				};
+
+		float span = switch (look) {
+			case SERAPHIM -> 1.00F;
+			case PHOENIX -> 1.14F;
+			case DRAGON -> 0.96F;
+			case MOTH -> 0.82F;
+		};
+		float arch = switch (look) {
+			case SERAPHIM -> 1.00F;
+			case PHOENIX -> 0.90F;
+			case DRAGON -> 1.10F;
+			case MOTH -> 0.62F;
+		};
+		int wingColor = switch (look) {
+			case SERAPHIM -> accent;
+			case PHOENIX -> mix(accent, 0xFFFF8A3C, 0.55F);
+			case DRAGON -> mix(accent, 0xFF7A3CFF, 0.50F);
+			case MOTH -> mix(accent, 0xFFFFE8C7, 0.45F);
+		};
 
 		for (int side = -1; side <= 1; side += 2) {
 			float shoulderX = subject.x() + backX * 0.16F * size + rightX * side * 0.08F * size;
@@ -424,17 +702,17 @@ public final class CosmeticsRenderer {
 			for (int segment = 0; segment < segments; segment++) {
 				float u0 = segment / (float) segments;
 				float u1 = (segment + 1) / (float) segments;
-				float upperX0 = (0.08F + 1.02F * u0) * size;
-				float upperY0 = (0.34F + 0.34F * Mth.sin(PI * u0 * 0.85F) + 0.10F * u0) * size + flap;
+				float upperX0 = (0.08F + 1.02F * u0) * size * span;
+				float upperY0 = (0.34F + 0.34F * Mth.sin(PI * u0 * 0.85F) + 0.10F * u0) * size * arch + flap;
 				float upperZ0 = (0.16F + 0.10F * u0) * size;
-				float upperX1 = (0.08F + 1.02F * u1) * size;
-				float upperY1 = (0.34F + 0.34F * Mth.sin(PI * u1 * 0.85F) + 0.10F * u1) * size + flap;
+				float upperX1 = (0.08F + 1.02F * u1) * size * span;
+				float upperY1 = (0.34F + 0.34F * Mth.sin(PI * u1 * 0.85F) + 0.10F * u1) * size * arch + flap;
 				float upperZ1 = (0.16F + 0.10F * u1) * size;
-				float lowerX0 = (0.06F + 0.94F * u0) * size;
-				float lowerY0 = (0.22F - 0.16F * Mth.sin(PI * u0) + 0.06F * u0) * size + flap * 0.6F;
+				float lowerX0 = (0.06F + 0.94F * u0) * size * span;
+				float lowerY0 = (0.22F - 0.16F * Mth.sin(PI * u0) + 0.06F * u0) * size * arch + flap * 0.6F;
 				float lowerZ0 = (0.15F + 0.05F * u0) * size;
-				float lowerX1 = (0.06F + 0.94F * u1) * size;
-				float lowerY1 = (0.22F - 0.16F * Mth.sin(PI * u1) + 0.06F * u1) * size + flap * 0.6F;
+				float lowerX1 = (0.06F + 0.94F * u1) * size * span;
+				float lowerY1 = (0.22F - 0.16F * Mth.sin(PI * u1) + 0.06F * u1) * size * arch + flap * 0.6F;
 				float lowerZ1 = (0.15F + 0.05F * u1) * size;
 
 				float wxU0 = subject.x() + rightX * side * upperX0 + backX * upperZ0;
@@ -450,10 +728,10 @@ public final class CosmeticsRenderer {
 				float wyL1 = rootY + lowerY1;
 				float wzL1 = subject.z() + rightZ * side * lowerX1 + backZ * lowerZ1;
 
-				int upperColor0 = argb(mix(accent, WHITE, 0.42F), (0.22F * (1.0F - u0) + 0.015F * u0) * alpha);
-				int upperColor1 = argb(mix(accent, WHITE, 0.42F), (0.22F * (1.0F - u1) + 0.015F * u1) * alpha);
-				int lowerColor0 = argb(accent, (0.075F * (1.0F - u0) + 0.005F * u0) * alpha);
-				int lowerColor1 = argb(accent, (0.075F * (1.0F - u1) + 0.005F * u1) * alpha);
+				int upperColor0 = argb(mix(wingColor, WHITE, 0.42F), (0.22F * (1.0F - u0) + 0.015F * u0) * alpha);
+				int upperColor1 = argb(mix(wingColor, WHITE, 0.42F), (0.22F * (1.0F - u1) + 0.015F * u1) * alpha);
+				int lowerColor0 = argb(wingColor, (0.075F * (1.0F - u0) + 0.005F * u0) * alpha);
+				int lowerColor1 = argb(wingColor, (0.075F * (1.0F - u1) + 0.005F * u1) * alpha);
 
 				quad(vertices, pose,
 						wxU0, wyU0, wzU0, upperColor0,
@@ -463,14 +741,21 @@ public final class CosmeticsRenderer {
 
 				// The leading edge is the brightest line on the wing.
 				line(vertices, pose, wxU0, wyU0, wzU0, wxU1, wyU1, wzU1,
-						0.009F * size, argb(mix(accent, WHITE, 0.65F), 0.55F * alpha), basis.right());
+						0.009F * size, argb(mix(wingColor, WHITE, 0.65F), 0.55F * alpha), basis.right());
+
+				if (look == WingStyle.DRAGON) {
+					// Exposed ribs give the membrane a bat-like skeleton.
+					line(vertices, pose, shoulderX, rootY + 0.30F * size, shoulderZ,
+							wxL0, wyL0, wzL0, 0.006F * size,
+							argb(mix(wingColor, WHITE, 0.45F), 0.40F * alpha), basis.right());
+				}
 			}
 
 			// Feathers hang from the trailing edge and fade toward their tips.
 			for (int feather = 0; feather < feathers; feather++) {
 				float u = 0.14F + feather * (0.70F / Math.max(1, feathers - 1));
-				float lowerX = (0.06F + 0.94F * u) * size;
-				float lowerY = (0.22F - 0.16F * Mth.sin(PI * u) + 0.06F * u) * size + flap * 0.6F;
+				float lowerX = (0.06F + 0.94F * u) * size * span;
+				float lowerY = (0.22F - 0.16F * Mth.sin(PI * u) + 0.06F * u) * size * arch + flap * 0.6F;
 				float lowerZ = (0.15F + 0.05F * u) * size;
 				float rootX = subject.x() + rightX * side * lowerX + backX * lowerZ;
 				float rootYFeather = rootY + lowerY;
@@ -483,7 +768,8 @@ public final class CosmeticsRenderer {
 				dirX *= inverse;
 				dirY *= inverse;
 				dirZ *= inverse;
-				float length = (0.55F - 0.025F * feather) * size;
+				float length = (0.55F - 0.025F * feather) * size
+						* (look == WingStyle.PHOENIX ? 1.18F : look == WingStyle.MOTH ? 0.72F : 1.0F);
 				float tipX = rootX + dirX * length;
 				float tipY = rootYFeather + dirY * length;
 				float tipZ = rootZ + dirZ * length;
@@ -505,15 +791,15 @@ public final class CosmeticsRenderer {
 
 				float width = (0.045F - 0.002F * feather) * size;
 				float tipWidth = width * 0.14F;
-				int rootColor = argb(mix(accent, WHITE, 0.35F), 0.38F * alpha);
-				int tipColor = argb(accent, 0.0F);
+				int rootColor = argb(mix(wingColor, WHITE, 0.35F), 0.38F * alpha);
+				int tipColor = argb(wingColor, 0.0F);
 
 				// Soft silhouette underneath.
 				quad(vertices, pose,
 						rootX + perpX * width * 2.0F, rootYFeather + perpY * width * 2.0F, rootZ + perpZ * width * 2.0F,
-						argb(accent, 0.035F * alpha),
+						argb(wingColor, 0.035F * alpha),
 						rootX - perpX * width * 2.0F, rootYFeather - perpY * width * 2.0F, rootZ - perpZ * width * 2.0F,
-						argb(accent, 0.035F * alpha),
+						argb(wingColor, 0.035F * alpha),
 						tipX - perpX * tipWidth * 2.0F, tipY - perpY * tipWidth * 2.0F, tipZ - perpZ * tipWidth * 2.0F,
 						tipColor,
 						tipX + perpX * tipWidth * 2.0F, tipY + perpY * tipWidth * 2.0F, tipZ + perpZ * tipWidth * 2.0F,
@@ -525,72 +811,125 @@ public final class CosmeticsRenderer {
 						tipX - perpX * tipWidth, tipY - perpY * tipWidth, tipZ - perpZ * tipWidth, tipColor,
 						tipX + perpX * tipWidth, tipY + perpY * tipWidth, tipZ + perpZ * tipWidth, tipColor);
 
-				if (detailed) {
+				if (detailed || look == WingStyle.PHOENIX) {
 					line(vertices, pose, rootX, rootYFeather, rootZ, tipX, tipY, tipZ,
-							0.0045F * size, argb(mix(accent, WHITE, 0.75F), 0.32F * alpha), basis.right());
+							0.0045F * size, argb(mix(wingColor, WHITE, 0.75F), 0.32F * alpha), basis.right());
+				}
+
+				if (look == WingStyle.PHOENIX) {
+					float flicker = 0.55F + 0.45F * Mth.sin(time * 4.0F + feather * 1.7F);
+					orb(vertices, pose, tipX, tipY, tipZ, 0.014F * size,
+							mix(wingColor, 0xFFFFD36A, 0.6F), alpha * flicker * 0.8F, basis);
 				}
 			}
 
 			// A soft glow where the wings meet the back.
 			orb(vertices, pose, shoulderX, rootY + 0.14F * size, shoulderZ,
-					0.026F * size, accent, alpha * 0.55F, basis);
+					0.026F * size, wingColor, alpha * 0.55F, basis);
+
+			if (look == WingStyle.MOTH) {
+				// Antennae curl up from the shoulders.
+				float antennaBaseX = subject.x() + backX * 0.05F * size + rightX * side * 0.05F * size;
+				float antennaBaseZ = subject.z() + backZ * 0.05F * size + rightZ * side * 0.05F * size;
+				line(vertices, pose, antennaBaseX, rootY + 0.40F * size, antennaBaseZ,
+						antennaBaseX + rightX * side * 0.10F * size, rootY + 0.58F * size,
+						antennaBaseZ + rightZ * side * 0.10F * size, 0.004F * size,
+						argb(mix(wingColor, WHITE, 0.5F), 0.45F * alpha), basis.right());
+				orb(vertices, pose, antennaBaseX + rightX * side * 0.10F * size, rootY + 0.58F * size,
+						antennaBaseZ + rightZ * side * 0.10F * size, 0.010F * size, wingColor,
+						alpha * 0.7F, basis);
+			} else if (look == WingStyle.SERAPHIM) {
+				for (int spark = 0; spark < 3; spark++) {
+					float u = 0.25F + spark * 0.25F;
+					float px = subject.x() + rightX * side * (0.08F + 1.02F * u) * size;
+					float pz = subject.z() + rightZ * side * (0.08F + 1.02F * u) * size;
+					float py = rootY + (0.34F + 0.30F * Mth.sin(PI * u)) * size;
+					orb(vertices, pose, px, py, pz, 0.008F * size, mix(wingColor, WHITE, 0.7F),
+							alpha * 0.4F, basis);
+				}
+			}
 		}
 	}
 
 	/**
-	 * A gold-accented circlet with a solid band, eight gems and five faceted
-	 * floating spikes.
+	 * A circlet seated on the skull, with variant-specific spikes and gems.
 	 */
 	private static void crown(PoseStack.Pose pose, VertexConsumer vertices, Subject subject, int accent,
 			float alpha, float time, float size, Basis basis, boolean detailed) {
-		float y = subject.y() + subject.height() + 0.07F * size;
-		float radius = 0.235F * size;
-		float thickness = 0.04F * size;
-		float rotation = time * 0.14F;
-		int gold = mix(accent, 0xFFFFD36A, 0.55F);
-		int bright = mix(gold, WHITE, 0.70F);
+		CrownStyle look = Modules.COSMETICS.crownStyle();
+		setFrame(subject.eyeX(), subject.eyeY(), subject.eyeZ(), subject.yaw(), subject.pitch());
+
+		// Seated just above the eyes instead of floating off the bounding box,
+		// and it follows the head when the body is horizontal.
+		float lift = subject.horizontal() ? 0.07F : 0.14F;
+		float y = subject.eyeY() + lift * size;
+		float radius = (look == CrownStyle.CRYSTAL ? 0.22F : 0.235F) * size;
+		float thickness = (look == CrownStyle.CRYSTAL ? 0.05F : 0.04F) * size;
+		float rotation = time * switch (look) {
+			case REGAL -> 0.14F;
+			case THORNED -> 0.30F;
+			case CRYSTAL -> 0.10F;
+		};
 		int segments = detailed ? 32 : 20;
+		int gold = switch (look) {
+			case REGAL -> mix(accent, 0xFFFFD36A, 0.55F);
+			case THORNED -> mix(accent, 0xFFFF6B4A, 0.55F);
+			case CRYSTAL -> mix(accent, 0xFFBFF4FF, 0.60F);
+		};
+		int bright = mix(gold, WHITE, 0.70F);
 
 		// Top, bottom and side surfaces of the metal band.
-		ringRibbon(vertices, pose, subject.x(), y + thickness * 0.5F, subject.z(),
+		ringRibbon(vertices, pose, subject.eyeX(), y + thickness * 0.5F, subject.eyeZ(),
 				1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
 				radius * 0.93F, radius * 1.06F,
 				argb(bright, 0.68F * alpha), argb(gold, 0.18F * alpha), segments, rotation);
-		ringRibbon(vertices, pose, subject.x(), y - thickness * 0.5F, subject.z(),
+		ringRibbon(vertices, pose, subject.eyeX(), y - thickness * 0.5F, subject.eyeZ(),
 				1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
 				radius * 0.93F, radius * 1.06F,
 				argb(gold, 0.12F * alpha), argb(gold, 0.0F), segments, rotation);
-		ringWall(vertices, pose, subject.x(), y, subject.z(),
+		ringWall(vertices, pose, subject.eyeX(), y, subject.eyeZ(),
 				1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
 				radius * 1.06F, thickness,
 				argb(gold, 0.42F * alpha), argb(gold, 0.08F * alpha), segments, rotation);
-		ringWall(vertices, pose, subject.x(), y, subject.z(),
+		ringWall(vertices, pose, subject.eyeX(), y, subject.eyeZ(),
 				1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
 				radius * 0.93F, thickness,
 				argb(gold, 0.12F * alpha), argb(gold, 0.0F), segments, rotation);
 
 		// Gems set around the band.
-		int gems = detailed ? 8 : 4;
+		int gems = switch (look) {
+			case REGAL -> detailed ? 8 : 4;
+			case THORNED -> detailed ? 5 : 3;
+			case CRYSTAL -> detailed ? 10 : 5;
+		};
 		for (int gem = 0; gem < gems; gem++) {
 			float angle = rotation + gem * TAU / gems;
-			float gx = subject.x() + Mth.cos(angle) * radius * 1.01F;
-			float gz = subject.z() + Mth.sin(angle) * radius * 1.01F;
+			float gx = subject.eyeX() + Mth.cos(angle) * radius * 1.01F;
+			float gz = subject.eyeZ() + Mth.sin(angle) * radius * 1.01F;
 			float gemAlpha = gem % 2 == 0 ? 0.80F : 0.46F;
 			orb(vertices, pose, gx, y + thickness * 0.55F, gz, 0.018F * size,
 					gem % 2 == 0 ? bright : gold, alpha * gemAlpha, basis);
 		}
 
-		// Five faceted spikes, each with bright structural edges and a tip gem.
-		for (int spike = 0; spike < 5; spike++) {
-			float angle = rotation + spike * TAU / 5.0F;
+		// Faceted spikes, each with bright structural edges and a tip gem.
+		int spikes = switch (look) {
+			case REGAL -> 5;
+			case THORNED -> 8;
+			case CRYSTAL -> 5;
+		};
+		for (int spike = 0; spike < spikes; spike++) {
+			float angle = rotation + spike * TAU / spikes;
 			float cos = Mth.cos(angle);
 			float sin = Mth.sin(angle);
-			float centerX = subject.x() + cos * radius;
-			float centerZ = subject.z() + sin * radius;
-			float tipRadius = radius + 0.045F * size;
-			float tipX = subject.x() + cos * tipRadius;
-			float tipZ = subject.z() + sin * tipRadius;
-			float tipY = y + (0.21F + 0.025F * Mth.sin(time * 1.4F + spike)) * size;
+			float centerX = subject.eyeX() + cos * radius;
+			float centerZ = subject.eyeZ() + sin * radius;
+			float tipRadius = radius + (look == CrownStyle.THORNED ? 0.10F : 0.045F) * size;
+			float tipX = subject.eyeX() + cos * tipRadius;
+			float tipZ = subject.eyeZ() + sin * tipRadius;
+			float tipHeight = (look == CrownStyle.CRYSTAL ? 0.30F
+					: look == CrownStyle.THORNED ? 0.17F : 0.21F)
+					+ 0.025F * Mth.sin(time * 1.4F + spike);
+			float tipY = y + tipHeight * size;
 
 			float tangentX = -sin * 0.040F * size;
 			float tangentZ = cos * 0.040F * size;
@@ -632,23 +971,27 @@ public final class CosmeticsRenderer {
 		// A larger gem at the front of the circlet.
 		float frontAngle = rotation;
 		orb(vertices, pose,
-				subject.x() + Mth.cos(frontAngle) * radius * 1.01F,
+				subject.eyeX() + Mth.cos(frontAngle) * radius * 1.01F,
 				y + 0.035F * size,
-				subject.z() + Mth.sin(frontAngle) * radius * 1.01F,
+				subject.eyeZ() + Mth.sin(frontAngle) * radius * 1.01F,
 				0.028F * size, bright, alpha * 0.85F, basis);
 	}
 
 	/**
-	 * Three tilted orbits with a faint full path, a tapered comet arc and a
-	 * layered planet glow.
+	 * Tilted orbits with a full path, a tapered comet arc and a layered planet
+	 * glow. Variants swap planets for rune rings or a single long comet.
 	 */
 	private static void orbit(PoseStack.Pose pose, VertexConsumer vertices, Subject subject, int accent,
 			float alpha, float time, float size, Basis basis, boolean detailed) {
+		OrbitStyle look = Modules.COSMETICS.orbitStyle();
+		setFrame(subject.x(), subject.y() + subject.height() * 0.55F, subject.z(), subject.yaw(), subject.pitch());
+
 		float centerY = subject.y() + subject.height() * 0.55F;
+		int rings = look == OrbitStyle.PLANETS ? 3 : 1;
 		int ringSegments = detailed ? 48 : 28;
 		int trailSegments = detailed ? 14 : 7;
 
-		for (int ring = 0; ring < 3; ring++) {
+		for (int ring = 0; ring < rings; ring++) {
 			float radius = (0.42F + ring * 0.095F) * size;
 			float tilt = 0.55F + ring * 0.55F;
 			float sinTilt = Mth.sin(tilt);
@@ -671,10 +1014,11 @@ public final class CosmeticsRenderer {
 			}
 
 			// The bright arc behind the planet is the comet tail.
-			for (int segment = 0; segment < trailSegments; segment++) {
+			int trail = look == OrbitStyle.COMET ? trailSegments * 4 : trailSegments;
+			for (int segment = 0; segment < trail; segment++) {
 				float a0 = spin - sign * segment * 0.045F;
 				float a1 = spin - sign * (segment + 1) * 0.045F;
-				float fade = 1.0F - segment / (float) trailSegments;
+				float fade = 1.0F - segment / (float) trail;
 				float x0 = subject.x() + Mth.cos(a0) * radius;
 				float y0 = centerY + Mth.sin(a0) * radius * sinTilt;
 				float z0 = subject.z() + Mth.sin(a0) * radius * cosTilt;
@@ -689,9 +1033,35 @@ public final class CosmeticsRenderer {
 			float px = subject.x() + Mth.cos(spin) * radius;
 			float py = centerY + Mth.sin(spin) * radius * sinTilt;
 			float pz = subject.z() + Mth.sin(spin) * radius * cosTilt;
-			orb(vertices, pose, px, py, pz, 0.045F * size, accent, alpha, basis);
+			float orbSize = look == OrbitStyle.COMET ? 0.075F : 0.045F;
+			orb(vertices, pose, px, py, pz, orbSize * size, accent, alpha, basis);
+
+			if (look == OrbitStyle.RUNES) {
+				for (int rune = 0; rune < (detailed ? 12 : 6); rune++) {
+					float angle = time * 0.22F + rune * TAU / (detailed ? 12 : 6);
+					float cos = Mth.cos(angle);
+					float sin = Mth.sin(angle);
+					float gx = subject.x() + cos * radius;
+					float gy = centerY + sin * radius * sinTilt;
+					float gz = subject.z() + sin * radius * cosTilt;
+					float tx = -sin;
+					float ty = cos * sinTilt;
+					float tz = cos * cosTilt;
+					int runeColor = argb(mix(accent, WHITE, 0.5F), 0.5F * alpha);
+					line(vertices, pose, gx - tx * 0.035F * size, gy - ty * 0.035F * size,
+							gz - tz * 0.035F * size, gx + tx * 0.035F * size,
+							gy + ty * 0.035F * size, gz + tz * 0.035F * size,
+							0.004F * size, runeColor, basis.right());
+					line(vertices, pose, gx, gy, gz, gx, gy + 0.05F * size, gz,
+							0.004F * size, runeColor, basis.right());
+				}
+			}
 		}
 	}
+
+	// ---------------------------------------------------------------------
+	// Shape helpers
+	// ---------------------------------------------------------------------
 
 	/**
 	 * A vertical ribbon spiralling around the player's body.
@@ -904,7 +1274,24 @@ public final class CosmeticsRenderer {
 		put(vertices, pose, x1, y1, z1, c1);
 	}
 
+	/**
+	 * Emits one vertex, rotated into the current body frame first.
+	 */
 	private static void put(VertexConsumer vertices, PoseStack.Pose pose, float x, float y, float z, int color) {
+		if (rotationSin != 0.0F) {
+			float vx = x - pivotX;
+			float vy = y - pivotY;
+			float vz = z - pivotZ;
+			float dot = axisX * vx + axisY * vy + axisZ * vz;
+			float crossX = axisY * vz - axisZ * vy;
+			float crossY = axisZ * vx - axisX * vz;
+			float crossZ = axisX * vy - axisY * vx;
+			float inverse = 1.0F - rotationCos;
+
+			x = pivotX + vx * rotationCos + crossX * rotationSin + axisX * dot * inverse;
+			y = pivotY + vy * rotationCos + crossY * rotationSin + axisY * dot * inverse;
+			z = pivotZ + vz * rotationCos + crossZ * rotationSin + axisZ * dot * inverse;
+		}
 		vertices.addVertex(pose, x, y, z).setColor(color);
 	}
 
@@ -929,8 +1316,8 @@ public final class CosmeticsRenderer {
 
 	private static int mix(int from, int to, float amount) {
 		float t = Math.max(0.0F, Math.min(1.0F, amount));
-		int red = Math.round(((from >>> 16) & 0xFF) + (((to >>> 16) & 0xFF) - ((from >>> 16) & 0xFF)) * t);
-		int green = Math.round(((from >>> 8) & 0xFF) + (((to >>> 8) & 0xFF) - ((from >>> 8) & 0xFF)) * t);
+		int red = Math.round(((from >>> 16) & 0xFF) + ((((to >>> 16) & 0xFF) - ((from >>> 16) & 0xFF)) * t));
+		int green = Math.round(((from >>> 8) & 0xFF) + ((((to >>> 8) & 0xFF) - ((from >>> 8) & 0xFF)) * t));
 		int blue = Math.round((from & 0xFF) + ((to & 0xFF) - (from & 0xFF)) * t);
 		return (red << 16) | (green << 8) | blue;
 	}
@@ -940,7 +1327,8 @@ public final class CosmeticsRenderer {
 		return (value << 24) | (color & 0xFFFFFF);
 	}
 
-	private record Subject(float x, float y, float z, float yaw, float height, boolean self, float fade) {
+	private record Subject(float x, float y, float z, float yaw, float pitch, float height,
+			float eyeX, float eyeY, float eyeZ, boolean horizontal, boolean self, float fade) {
 	}
 
 	private record Basis(Vector3f right, Vector3f up) {
