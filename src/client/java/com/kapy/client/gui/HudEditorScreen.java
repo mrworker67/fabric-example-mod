@@ -91,7 +91,7 @@ public class HudEditorScreen extends Screen {
 		int x = (this.width - width) / 2;
 		int y = 12;
 		KapyTheme.panel(graphics, x, y, width, 43, 8, KapyTheme.PANEL, KapyTheme.PANEL_BORDER);
-		graphics.fillGradient(x + 1, y + 1, x + width - 1, y + 8, 0x304D7CFF, 0x00000000);
+		graphics.fillGradient(x + 1, y + 1, x + width - 1, y + 8, 0x305B8CFF, 0x00000000);
 
 		String count = moduleCount + (moduleCount == 1 ? " ELEMENT" : " ELEMENTS");
 		int countWidth = this.font.width(count);
@@ -148,7 +148,7 @@ public class HudEditorScreen extends Screen {
 		int width = Math.max(1, Math.min(this.width - 28, this.font.width(hint) + 26));
 		int x = (this.width - width) / 2;
 		int y = Math.max(4, this.height - 30);
-		KapyTheme.roundedRect(graphics, x, y, width, 19, 5, 0xD90C0D13);
+		KapyTheme.roundedRect(graphics, x, y, width, 19, 5, KapyTheme.withAlpha(KapyTheme.SIDEBAR, 0xD9));
 		graphics.renderOutline(x, y, width, 19, KapyTheme.PANEL_BORDER);
 		graphics.drawString(this.font, KapyTheme.fit(this.font, hint, width - 12), x + 6, y + 6,
 				KapyTheme.TEXT_MUTED, false);
