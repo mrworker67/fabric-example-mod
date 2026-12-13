@@ -387,6 +387,10 @@ public class ClickGuiScreen extends Screen {
 									&& listSetting == adminList.getAdminsSetting()) {
 								StaffScanner.ignoreName(removed);
 							}
+							if (selectedModule instanceof dev.kapy.module.impl.AntiVanishAlert antiVanish
+									&& listSetting == antiVanish.getScannedPlayersSetting()) {
+								StaffScanner.ignoreName(removed);
+							}
 							KapyClient.getInstance().saveConfigSoon();
 							return true;
 						}

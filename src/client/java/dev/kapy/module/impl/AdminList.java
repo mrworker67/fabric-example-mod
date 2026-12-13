@@ -41,6 +41,7 @@ public class AdminList extends Module {
 	private final PositionSetting position = new PositionSetting("Position", 10, 40);
 	private final BooleanSetting rankScan = new BooleanSetting("Rank Scan", true);
 	private final BooleanSetting showVanished = new BooleanSetting("Show Vanished", true);
+	private final dev.kapy.setting.StringSetting addName = new dev.kapy.setting.StringSetting("Add Name", "");
 
 	public AdminList() {
 		super("Admin List", "Shows online admins with skin heads. Uses the main HUD opacity.", ModuleCategory.DONUT, 0L);
@@ -48,7 +49,28 @@ public class AdminList extends Module {
 
 	@Override
 	public void init() {
-		addSettings(accentColor, admins, showOffline, position, rankScan, showVanished);
+		addSettings(accentColor, admins, addName, showOffline, position, rankScan, showVanished);
+		// "Add Name" box: type a name + Enter to add it to the Admins list
+		// yourself (the same list the scanner writes scanned names into).
+		addName.onChanged(() -> {
+			String name = addName.getValue().trim();
+			if (name.isEmpty()) {
+				return;
+			}
+			addName.setValue(""); // clear the box (re-fires listener, blank guard returns)
+			boolean exists = admins.getValue().stream().anyMatch(n -> n.equalsIgnoreCase(name));
+			if (exists) {
+				return;
+			}
+			List<String> updated = new ArrayList<>(admins.getValue());
+			updated.add(name);
+			admins.setValue(updated);
+			StaffScanner.unignoreName(name);
+			KapyClient kapy = KapyClient.getInstance();
+			if (kapy != null) {
+				kapy.saveConfigSoon();
+			}
+		});
 	}
 
 	public StringListSetting getAdminsSetting() {

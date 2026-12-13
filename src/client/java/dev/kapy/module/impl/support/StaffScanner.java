@@ -105,6 +105,13 @@ public final class StaffScanner {
 		return name != null && IGNORED_NAMES.contains(name.toLowerCase());
 	}
 
+	/** Re-allows a name the user previously removed (used when adding manually). */
+	public static void unignoreName(String name) {
+		if (name != null) {
+			IGNORED_NAMES.remove(name.toLowerCase());
+		}
+	}
+
 	/** Rank keywords that count as staff (for settings/docs). Builder/Media excluded. */
 	public static List<String> rankKeywords() {
 		return RANK_PRIORITY;

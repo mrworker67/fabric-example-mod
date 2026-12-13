@@ -42,6 +42,8 @@ public class AntiVanishAlert extends Module {
 	private final BooleanSetting staffOnly = new BooleanSetting("Staff Only", true);
 	private final NumberSetting maxDistance = new NumberSetting("Max Distance", 96, 16, 256, 8);
 	private final BooleanSetting notifyChat = new BooleanSetting("Chat Alert", true);
+	private final dev.kapy.setting.StringListSetting scannedPlayers = new dev.kapy.setting.StringListSetting("Scanned Players", java.util.List.of());
+	private final dev.kapy.setting.StringSetting addName = new dev.kapy.setting.StringSetting("Add Name", "");
 	private final ButtonSetting vanishTest = new ButtonSetting("Vanish Test", this::startVanishTest);
 
 	private final Set<UUID> alerted = new HashSet<>();
@@ -54,7 +56,31 @@ public class AntiVanishAlert extends Module {
 
 	@Override
 	public void init() {
-		addSettings(delaySeconds, staffOnly, maxDistance, notifyChat, vanishTest);
+		addSettings(delaySeconds, staffOnly, maxDistance, notifyChat, scannedPlayers, addName, vanishTest);
+		// "Add Name" box: type a name + Enter to add it to Scanned Players yourself.
+		addName.onChanged(() -> {
+			String name = addName.getValue().trim();
+			if (name.isEmpty()) {
+				return;
+			}
+			addName.setValue(""); // clear the box (re-fires listener, blank guard returns)
+			boolean exists = scannedPlayers.getValue().stream().anyMatch(n -> n.equalsIgnoreCase(name));
+			if (exists) {
+				return;
+			}
+			java.util.List<String> updated = new java.util.ArrayList<>(scannedPlayers.getValue());
+			updated.add(name);
+			scannedPlayers.setValue(updated);
+			StaffScanner.unignoreName(name);
+			KapyClient kapy = KapyClient.getInstance();
+			if (kapy != null) {
+				kapy.saveConfigSoon();
+			}
+		});
+	}
+
+	public dev.kapy.setting.StringListSetting getScannedPlayersSetting() {
+		return scannedPlayers;
 	}
 
 	/** Button action: close the GUI, make sure this module is on, play the animation. */
@@ -85,6 +111,30 @@ public class AntiVanishAlert extends Module {
 		long now = System.currentTimeMillis();
 		long thresholdMs = (long) (delaySeconds.getValue() * 1000);
 		Set<String> manualNames = manualStaffNamesLower();
+
+		// Record every scanned staff name into this module's own
+		// "Scanned Players" setting, so you can see/remove/add them here too.
+		Set<String> knownScanned = new HashSet<>();
+		for (String n : scannedPlayers.getValue()) {
+			knownScanned.add(n.trim().toLowerCase());
+		}
+		java.util.List<String> additions = new java.util.ArrayList<>();
+		for (StaffScanner.Tracked tracked : StaffScanner.scan(mc)) {
+			if (tracked.staff && tracked.name != null && !tracked.name.isEmpty()
+					&& !knownScanned.contains(tracked.name.toLowerCase())) {
+				additions.add(tracked.name);
+				knownScanned.add(tracked.name.toLowerCase());
+			}
+		}
+		if (!additions.isEmpty()) {
+			java.util.List<String> updated = new java.util.ArrayList<>(scannedPlayers.getValue());
+			updated.addAll(additions);
+			scannedPlayers.setValue(updated);
+			KapyClient kapy = KapyClient.getInstance();
+			if (kapy != null) {
+				kapy.saveConfigSoon();
+			}
+		}
 		Set<UUID> currentlyFlagged = new HashSet<>();
 		String firstSuspect = null;
 
@@ -115,6 +165,10 @@ public class AntiVanishAlert extends Module {
 
 	private Set<String> manualStaffNamesLower() {
 		Set<String> result = new HashSet<>();
+		// Names added/scanned in THIS module's Scanned Players list count too.
+		for (String name : scannedPlayers.getValue()) {
+			result.add(name.trim().toLowerCase());
+		}
 		KapyClient kapy = KapyClient.getInstance();
 		if (kapy != null) {
 			AdminList adminList = kapy.getModuleManager().getModule(AdminList.class);
