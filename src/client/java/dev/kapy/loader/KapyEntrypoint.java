@@ -7,6 +7,7 @@ import dev.kapy.event.WorldTickEvent;
 import dev.kapy.module.impl.ClickGUI;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
@@ -28,6 +29,15 @@ public class KapyEntrypoint implements ClientModInitializer {
 	public void onInitializeClient() {
 		new KapyClient().initialize();
 		LOGGER.info("Kapy client ready - press Right Shift (PC) or tap the Kc button (touch/Android) to open the ClickGUI");
+
+		// Safety net: always persist on shutdown so nothing (enabled state or
+		// settings changed in the GUI moments before quitting) is lost.
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+			KapyClient kapy = KapyClient.getInstance();
+			if (kapy != null) {
+				kapy.saveConfigNow();
+			}
+		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			KapyClient kapy = KapyClient.getInstance();

@@ -148,7 +148,13 @@ public abstract class Module {
 		for (BiConsumer<Module, Boolean> listener : toggleListeners) {
 			listener.accept(this, enabled);
 		}
-		KapyClient.getInstance().saveConfigSoon();
+		// Persist immediately and synchronously: a queued/next-tick save can be
+		// lost when the user closes the game right after toggling, which made
+		// modules appear to reset on next launch.
+		KapyClient kapy = KapyClient.getInstance();
+		if (kapy != null) {
+			kapy.saveConfigNow();
+		}
 	}
 
 	/** Called after the module has been registered on the EventBus. */

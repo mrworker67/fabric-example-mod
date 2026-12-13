@@ -90,6 +90,12 @@ public class KapyClient {
 		saveQueued = true;
 	}
 
+	/** Writes the config to disk right now (used on toggle and on shutdown). */
+	public void saveConfigNow() {
+		saveQueued = false;
+		configService.save(moduleManager);
+	}
+
 	public void flushConfigIfQueued() {
 		if (saveQueued) {
 			saveQueued = false;

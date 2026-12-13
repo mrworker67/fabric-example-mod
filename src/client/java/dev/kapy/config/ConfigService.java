@@ -43,16 +43,26 @@ public class ConfigService {
 
 	public void load(ModuleManager manager) {
 		if (!Files.exists(file)) {
+			LOGGER.info("No kapy config found at {}, using defaults", file);
 			return;
 		}
+		JsonObject modules;
 		try {
 			JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-			JsonObject modules = root.has("modules") ? root.getAsJsonObject("modules") : new JsonObject();
-			for (String name : modules.keySet()) {
-				Module module = manager.getModule(name);
-				if (module == null) {
-					continue;
-				}
+			modules = root.has("modules") ? root.getAsJsonObject("modules") : new JsonObject();
+		} catch (Exception e) {
+			LOGGER.warn("Failed to parse kapy config {}, using defaults", file, e);
+			return;
+		}
+		// Phase 1: settings + keybinds for every module, isolated per module so
+		// one broken entry can never abort loading (and later wipe) the rest.
+		List<Module> toEnable = new ArrayList<>();
+		for (String name : modules.keySet()) {
+			Module module = manager.getModule(name);
+			if (module == null) {
+				continue;
+			}
+			try {
 				JsonObject data = modules.getAsJsonObject(name);
 				if (data.has("keybind")) {
 					module.setKeybind(data.get("keybind").getAsInt());
@@ -60,35 +70,52 @@ public class ConfigService {
 				if (data.has("settings")) {
 					applySettings(module, data.getAsJsonObject("settings"));
 				}
-				// Enabled last, so onEnable() observes loaded settings.
-				if (data.has("enabled") && data.get("enabled").getAsBoolean()) {
-					module.setEnabledSilently(true);
+				// ClickGUI is transient: never auto-open it from config (its
+				// onEnable opens a screen, which must not run during init).
+				boolean wantsEnabled = data.has("enabled") && data.get("enabled").getAsBoolean();
+				if (wantsEnabled && !(module instanceof dev.kapy.module.impl.ClickGUI)) {
+					toEnable.add(module);
 				}
+			} catch (Exception e) {
+				LOGGER.warn("Ignoring broken kapy config entry for module {}", name, e);
 			}
-		} catch (Exception e) {
-			LOGGER.warn("Failed to load kapy config, using defaults", e);
 		}
+		// Phase 2: enable, isolated per module, so onEnable() observes settings.
+		int enabledCount = 0;
+		for (Module module : toEnable) {
+			try {
+				module.setEnabledSilently(true);
+				enabledCount++;
+			} catch (Exception e) {
+				LOGGER.warn("Failed to restore enabled module {}", module.getName(), e);
+			}
+		}
+		LOGGER.info("Loaded kapy config {}: {} modules restored, {} enabled", file, modules.size(), enabledCount);
 	}
 
 	public void save(ModuleManager manager) {
-		JsonObject modules = new JsonObject();
-		for (Module module : manager.getModules()) {
-			JsonObject data = new JsonObject();
-			data.addProperty("enabled", module.isEnabled());
-			data.addProperty("keybind", module.getKeybind());
-			JsonObject settings = new JsonObject();
-			for (Setting setting : module.getSettings()) {
-				JsonElement value = serialize(setting);
-				if (value != null) {
-					settings.add(setting.getLabel(), value);
-				}
-			}
-			data.add("settings", settings);
-			modules.add(module.getName(), data);
-		}
-		JsonObject root = new JsonObject();
-		root.add("modules", modules);
 		try {
+			JsonObject modules = new JsonObject();
+			for (Module module : manager.getModules()) {
+				JsonObject data = new JsonObject();
+				data.addProperty("enabled", module.isEnabled());
+				data.addProperty("keybind", module.getKeybind());
+				JsonObject settings = new JsonObject();
+				for (Setting setting : module.getSettings()) {
+					try {
+						JsonElement value = serialize(setting);
+						if (value != null) {
+							settings.add(setting.getLabel(), value);
+						}
+					} catch (Exception e) {
+						LOGGER.warn("Skipping unserializable setting {}.{}", module.getName(), setting.getLabel(), e);
+					}
+				}
+				data.add("settings", settings);
+				modules.add(module.getName(), data);
+			}
+			JsonObject root = new JsonObject();
+			root.add("modules", modules);
 			Files.createDirectories(file.getParent());
 			Files.writeString(file, gson.toJson(root));
 		} catch (Exception e) {
