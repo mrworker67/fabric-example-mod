@@ -32,6 +32,9 @@ bin/
 
 run/
 
+# reference binary (not part of this project, do not commit)
+Krypton_5.jar
+
 # java
 
 hs_err_*.log
