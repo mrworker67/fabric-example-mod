@@ -17,12 +17,38 @@ for **Fabric 1.21.11 only** (Java 21, Mojang mappings).
 ## Build & run
 
 ```bash
-./gradlew build        # -> build/libs/kapy-5.9.0.jar
+./gradlew build        # -> build/libs/kapy-5.9.1.jar
 ./gradlew runClient    # dev client; press Right Shift for the ClickGUI
 ```
 
-Drop `build/libs/kapy-5.9.0.jar` into a Fabric 1.21.11 `mods/` folder.
+Drop `build/libs/kapy-5.9.1.jar` into a Fabric 1.21.11 `mods/` folder.
 Config is saved to `config/kapy.json`.
+
+## Android / mobile launchers (Pojav, Zalith 2, ...)
+
+Kapy is a pure-Java mod (no bundled natives, no custom GL shaders — rendering
+is plain `GuiGraphics`), so the same jar works on ARM Android launchers that
+run desktop Minecraft, not just on PC:
+
+- **Requirements in the launcher profile:** Minecraft **1.21.11** + Fabric
+  Loader (≥ 0.20.1) + Fabric API for 1.21.11, and a **Java 21** runtime
+  (select it in Pojav/Zalith settings if your profile defaults to an older
+  JRE — 1.21.11 itself needs Java 21). Renderer choice (VirGL / MoltenVK /
+  GL4ES) is the launcher's; Kapy adds no GL requirements of its own.
+- **Install:** put `kapy-5.9.1.jar` in the profile's `mods` folder like any
+  Fabric mod.
+- **Opening the ClickGUI without a keyboard:** tap the on-screen **Kc**
+  button (top-left corner, drawn while no screen is open). It works like
+  Right Shift on PC and can be turned off in Kapy+ settings → "Touch Button".
+  Right Shift still works where a keyboard exists.
+- **Touch use of the ClickGUI:** tap a module to toggle/select it, drag the
+  module list to scroll. The layout adapts to small/portrait screens.
+- **Crash-safety on mobile GLFW backends:** all raw GLFW polling
+  (key state, cursor position, key names) is wrapped so that if a launcher's
+  GLFW implementation doesn't support a call, that feature disables itself
+  with a log warning instead of crashing the game. `java.awt` is not used
+  (unreliable on Android JVMs), and config saves can never crash the tick
+  loop on restricted storage.
 
 ## How it works
 

@@ -22,11 +22,12 @@ public class KapyEntrypoint implements ClientModInitializer {
 	private static final Logger LOGGER = LoggerFactory.getLogger(KapyClient.MOD_ID);
 
 	private boolean rightShiftWasDown;
+	private boolean keyPollingBroken;
 
 	@Override
 	public void onInitializeClient() {
 		new KapyClient().initialize();
-		LOGGER.info("Kapy client ready - press Right Shift to open the ClickGUI");
+		LOGGER.info("Kapy client ready - press Right Shift (PC) or tap the Kc button (touch/Android) to open the ClickGUI");
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			KapyClient kapy = KapyClient.getInstance();
@@ -46,10 +47,20 @@ public class KapyEntrypoint implements ClientModInitializer {
 	}
 
 	private void pollClickGuiKey(Minecraft client, KapyClient kapy) {
-		if (client.getWindow() == null) {
+		if (keyPollingBroken || client.getWindow() == null) {
 			return;
 		}
-		boolean down = GLFW.glfwGetKey(client.getWindow().handle(), GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+		boolean down;
+		try {
+			down = GLFW.glfwGetKey(client.getWindow().handle(), GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+		} catch (Throwable t) {
+			// Android/mobile GLFW backends (Pojav/Zalith) may not support key
+			// polling. Disable it permanently instead of crashing every tick;
+			// the on-screen Kc touch button still opens the ClickGUI there.
+			keyPollingBroken = true;
+			LOGGER.warn("Right-Shift polling disabled (GLFW unsupported on this launcher): {}", t.toString());
+			return;
+		}
 		if (down && !rightShiftWasDown) {
 			ClickGUI clickGui = kapy.getModuleManager().getModule(ClickGUI.class);
 			if (clickGui != null) {

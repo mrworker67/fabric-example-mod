@@ -39,12 +39,20 @@ import org.lwjgl.glfw.GLFW;
  * numbers click = +step / shift-click = -step, keybind/string = type a key).
  */
 public class ClickGuiScreen extends Screen {
-	private static final int PANEL_X = 20;
-	private static final int PANEL_Y = 20;
-	private static final int CAT_W = 110;
-	private static final int MID_W = 150;
-	private static final int RIGHT_W = 180;
 	private static final int ROW_H = 16;
+	private static final int GAP = 6;
+
+	// Layout is computed in init() from the actual screen size so the GUI
+	// fits phone screens (Pojav/Zalith portrait or small landscape), instead
+	// of overflowing off-screen with the old fixed 482px-wide desktop layout.
+	private int panelX = 8;
+	private int panelY = 16;
+	private int catW = 110;
+	private int midW = 150;
+	private int rightW = 180;
+	private int moduleScroll;
+	private double lastDragY = -1;
+	private boolean keyNameBroken;
 
 	private ModuleCategory selectedCategory = ModuleCategory.COMBAT;
 	private Module selectedModule;
@@ -61,10 +69,38 @@ public class ClickGuiScreen extends Screen {
 
 	@Override
 	protected void init() {
+		computeLayout();
 		List<Module> combat = KapyClient.getInstance().getModuleManager().getModulesInCategory(selectedCategory);
 		if (selectedModule == null && !combat.isEmpty()) {
 			selectedModule = combat.get(0);
 		}
+	}
+
+	private void computeLayout() {
+		panelY = height > 240 ? 16 : 6;
+		int avail = Math.max(180, width - 16);
+		int total = Math.min(avail, 560);
+		catW = clamp(total * 20 / 100, 56, 110);
+		midW = clamp(total * 28 / 100, 72, 170);
+		rightW = Math.max(80, total - catW - midW - GAP * 2);
+		panelX = Math.max(4, (width - (catW + midW + rightW + GAP * 2)) / 2);
+	}
+
+	private static int clamp(int v, int min, int max) {
+		return Math.max(min, Math.min(max, v));
+	}
+
+	private int panelHeight() {
+		return Math.max(ROW_H * 3, height - panelY * 2);
+	}
+
+	private int maxModuleScroll() {
+		int visibleRows = Math.max(1, (panelHeight() - 24) / ROW_H);
+		return Math.max(0, visibleModules().size() - visibleRows);
+	}
+
+	private void clampScroll() {
+		moduleScroll = Math.max(0, Math.min(moduleScroll, maxModuleScroll()));
 	}
 
 	@Override
@@ -77,48 +113,57 @@ public class ClickGuiScreen extends Screen {
 		ClickGUI clickGui = KapyClient.getInstance().getModuleManager().getModule(ClickGUI.class);
 		int accent = clickGui != null ? clickGui.getAccentArgb() : 0xFF7A5CFF;
 
+		clampScroll();
 		graphics.fill(0, 0, width, height, 0x66000000);
-		int x = PANEL_X;
-		int y = PANEL_Y;
-		int panelH = height - PANEL_Y * 2;
+		int x = panelX;
+		int y = panelY;
+		int panelH = panelHeight();
 
-		drawPanel(graphics, x, y, CAT_W, 16, accent);
+		drawPanel(graphics, x, y, catW, 16, accent);
 		graphics.drawString(font, Component.literal("Kapy 5.9"), x + 6, y + 4, accent, false);
 		int cy = y + 20;
 		for (ModuleCategory category : ModuleCategory.values()) {
 			boolean selected = category == selectedCategory;
 			if (selected) {
-				graphics.fill(x + 2, cy, x + CAT_W - 2, cy + ROW_H, accent & 0x33FFFFFF | 0x33000000);
+				graphics.fill(x + 2, cy, x + catW - 2, cy + ROW_H, accent & 0x33FFFFFF | 0x33000000);
 			}
 			graphics.drawString(font, Component.literal(category.displayName), x + 6, cy + 4,
 					selected ? accent : 0xFFE8E8F0, false);
 			cy += ROW_H;
 		}
 
-		x += CAT_W + 6;
-		drawPanel(graphics, x, y, MID_W, panelH, accent);
+		x += catW + GAP;
+		drawPanel(graphics, x, y, midW, panelH, accent);
 		graphics.drawString(font, Component.literal(editingSearch ? "> " + search : "Search..."), x + 6, y + 4, 0xFFAAAAAA, false);
 		int my = y + 20;
-		for (Module module : visibleModules()) {
+		List<Module> visible = visibleModules();
+		for (int i = moduleScroll; i < visible.size(); i++) {
+			if (my > y + panelH - ROW_H) {
+				break;
+			}
+			Module module = visible.get(i);
 			boolean active = module.isEnabled();
 			boolean selected = module == selectedModule;
 			if (selected) {
-				graphics.fill(x + 2, my, x + MID_W - 2, my + ROW_H, 0x22FFFFFF);
+				graphics.fill(x + 2, my, x + midW - 2, my + ROW_H, 0x22FFFFFF);
 			}
 			int color = active ? accent : 0xFFCCCCCC;
 			String label = (active ? "§a● " : "○ ") + module.getName();
 			graphics.drawString(font, Component.literal(label), x + 6, my + 4, color, false);
 			my += ROW_H;
 		}
+		if (maxModuleScroll() > 0) {
+			graphics.drawString(font, Component.literal("▼"), x + midW - 12, y + panelH - 10, 0xFFAAAAAA, false);
+		}
 
-		x += MID_W + 6;
-		drawPanel(graphics, x, y, RIGHT_W, panelH, accent);
+		x += midW + GAP;
+		drawPanel(graphics, x, y, rightW, panelH, accent);
 		int ry = y + 6;
 		if (selectedModule != null) {
 			graphics.drawString(font, Component.literal(selectedModule.getName()), x + 6, ry, accent, false);
 			ry += 10;
 			if (!selectedModule.getDescription().isEmpty()) {
-				for (var line : font.split(Component.literal(selectedModule.getDescription()), RIGHT_W - 12)) {
+				for (var line : font.split(Component.literal(selectedModule.getDescription()), rightW - 12)) {
 					graphics.drawString(font, line, x + 6, ry, 0xFF999999, false);
 					ry += 9;
 				}
@@ -128,14 +173,14 @@ public class ClickGuiScreen extends Screen {
 				if (!setting.meetsVisibilityCondition()) {
 					continue;
 				}
-				renderSetting(graphics, setting, x + 6, ry, RIGHT_W - 12, mouseX, mouseY);
+				renderSetting(graphics, setting, x + 6, ry, rightW - 12, mouseX, mouseY);
 				ry += ROW_H + 2;
 				if (ry > y + panelH - ROW_H) {
 					break;
 				}
 			}
 		}
-		graphics.drawString(font, Component.literal("Right Shift: close | LMB module: toggle | RMB: settings"), PANEL_X, height - 14, 0xFFAAAAAA, false);
+		graphics.drawString(font, Component.literal("Shift/Kc: close | tap module: toggle | scroll/drag: browse"), panelX, height - 14, 0xFFAAAAAA, false);
 	}
 
 	private List<Module> visibleModules() {
@@ -224,8 +269,19 @@ public class ClickGuiScreen extends Screen {
 		if (key == 0) {
 			return "None";
 		}
-		String name = GLFW.glfwGetKeyName(key, 0);
-		return name != null ? name.toUpperCase() : "Key " + key;
+		if (keyNameBroken) {
+			return "Key " + key;
+		}
+		try {
+			// Native GLFW call: some mobile GLFW backends (Pojav/Zalith) have no
+			// keyboard layout to query and can throw/fail here. Fall back to the
+			// numeric code instead of crashing the GUI render.
+			String name = GLFW.glfwGetKeyName(key, 0);
+			return name != null ? name.toUpperCase() : "Key " + key;
+		} catch (Throwable t) {
+			keyNameBroken = true;
+			return "Key " + key;
+		}
 	}
 
 	@Override
@@ -233,14 +289,16 @@ public class ClickGuiScreen extends Screen {
 		double mx = event.x();
 		double my = event.y();
 		int button = event.button();
-		int x = PANEL_X;
-		int y = PANEL_Y;
+		int x = panelX;
+		int y = panelY;
+		lastDragY = -1;
 
 		// Category column
 		int cy = y + 20;
 		for (ModuleCategory category : ModuleCategory.values()) {
-			if (in(mx, my, x, cy, CAT_W, ROW_H)) {
+			if (in(mx, my, x, cy, catW, ROW_H)) {
 				selectedCategory = category;
+				moduleScroll = 0;
 				List<Module> modules = visibleModules();
 				selectedModule = modules.isEmpty() ? null : modules.get(0);
 				return true;
@@ -249,42 +307,48 @@ public class ClickGuiScreen extends Screen {
 		}
 
 		// Search box
-		x += CAT_W + 6;
-		if (in(mx, my, x, y, MID_W, 16)) {
+		x += catW + GAP;
+		if (in(mx, my, x, y, midW, 16)) {
 			editingSearch = true;
 			editingText = null;
 			return true;
 		}
 		editingSearch = false;
 
-		// Module column
+		// Module column (touch: tap selects + toggles; drag scrolls, see mouseDragged)
 		int myRow = y + 20;
-		for (Module module : visibleModules()) {
-			if (in(mx, my, myRow > 0 ? x : x, myRow, MID_W, ROW_H)) {
+		List<Module> visible = visibleModules();
+		for (int i = moduleScroll; i < visible.size(); i++) {
+			if (myRow > y + panelHeight() - ROW_H) {
+				break;
+			}
+			Module module = visible.get(i);
+			if (in(mx, my, x, myRow, midW, ROW_H)) {
 				selectedModule = module;
 				if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
 					module.toggle();
 				} else if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
 					expanded.add(module);
 				}
+				lastDragY = my;
 				return true;
 			}
 			myRow += ROW_H;
 		}
 
 		// Settings column
-		x += MID_W + 6;
+		x += midW + GAP;
 		if (selectedModule != null) {
 			int ry = y + 6;
 			ry += 10;
 			if (!selectedModule.getDescription().isEmpty()) {
-				ry += font.split(Component.literal(selectedModule.getDescription()), RIGHT_W - 12).size() * 9 + 2;
+				ry += font.split(Component.literal(selectedModule.getDescription()), rightW - 12).size() * 9 + 2;
 			}
 			for (Setting setting : selectedModule.getSettings()) {
 				if (!setting.meetsVisibilityCondition()) {
 					continue;
 				}
-				if (in(mx, my, x + 6, ry, RIGHT_W - 12, ROW_H)) {
+				if (in(mx, my, x + 6, ry, rightW - 12, ROW_H)) {
 					handleSettingClick(setting, button, mx);
 					return true;
 				}
@@ -341,7 +405,37 @@ public class ClickGuiScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+		// Mouse wheel on PC; some Android launchers map touch swipes to scroll too.
+		moduleScroll += verticalAmount < 0 ? 2 : -2;
+		clampScroll();
+		return true;
+	}
+
+	@Override
+	public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+		// Touch drag on the module column scrolls the list (no wheel on mobile).
+		if (lastDragY >= 0 && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+			double dy = event.y() - lastDragY;
+			if (dy <= -ROW_H) {
+				moduleScroll++;
+				lastDragY = event.y();
+				clampScroll();
+				return true;
+			}
+			if (dy >= ROW_H) {
+				moduleScroll--;
+				lastDragY = event.y();
+				clampScroll();
+				return true;
+			}
+		}
+		return super.mouseDragged(event, dragX, dragY);
+	}
+
+	@Override
+	public boolean mouseReleased(MouseButtonEvent event) {
+		lastDragY = -1;
+		return super.mouseReleased(event);
 	}
 
 	@Override

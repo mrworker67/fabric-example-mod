@@ -47,7 +47,9 @@ public class AutoTotem extends Module {
 		if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
 			return;
 		}
-		for (int i = 0; i < mc.player.getInventory().getContainerSize(); i++) {
+		// Only main inventory + hotbar (0-35). Armor/offhand slots have a
+		// different container mapping and must never be swap-clicked.
+		for (int i = 0; i < 36 && i < mc.player.getInventory().getContainerSize(); i++) {
 			ItemStack stack = mc.player.getInventory().getItem(i);
 			if (stack.is(Items.TOTEM_OF_UNDYING)) {
 				// InventoryMenu: hotbar 0-8 -> container 36-44, main 9-35 -> container 9-35.

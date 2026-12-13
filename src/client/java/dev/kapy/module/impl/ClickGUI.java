@@ -36,6 +36,8 @@ public class ClickGUI extends Module {
 	public final EnumSetting<AnimationMode> animations = new EnumSetting<>("Animations", AnimationMode.Normal, AnimationMode.class);
 	public final BooleanSetting msaa = new BooleanSetting("MSAA", true);
 	private final BooleanSetting preventClose = new BooleanSetting("Prevent Close", false);
+	/** On-screen "Kc" button for touch devices (Pojav/Zalith/Android) with no Right Shift key. */
+	public final BooleanSetting touchButton = new BooleanSetting("Touch Button", true);
 
 	public ClickGUI() {
 		// dataValue 39858171160094 in modules.json is the original packed
@@ -46,16 +48,34 @@ public class ClickGUI extends Module {
 	@Override
 	public void init() {
 		addSettings(accentColor, guiScale, windowAlpha, breathing, rgb, background, font, theme,
-				blur, blurQuality, blurStrength, roundness, animations, msaa, preventClose);
+				blur, blurQuality, blurStrength, roundness, animations, msaa, preventClose, touchButton);
 	}
 
 	public int getAccentArgb() {
 		if (rgb.isValue()) {
 			long t = System.currentTimeMillis() % 3000;
 			float hue = t / 3000f;
-			return 0xFF000000 | java.awt.Color.HSBtoRGB(hue, 0.6f, 1.0f);
+			// Manual HSV->RGB: java.awt is not available/reliable on Android JVMs
+			// used by Pojav/Zalith launchers, so avoid java.awt entirely.
+			return 0xFF000000 | hsvToRgb(hue, 0.6f, 1.0f);
 		}
 		return accentColor.getValue();
+	}
+
+	private static int hsvToRgb(float h, float s, float v) {
+		float c = v * s;
+		float x = c * (1f - Math.abs((h * 6f) % 2f - 1f));
+		float m = v - c;
+		float r = 0, g = 0, b = 0;
+		switch ((int) (h * 6f) % 6) {
+			case 0 -> { r = c; g = x; }
+			case 1 -> { r = x; g = c; }
+			case 2 -> { g = c; b = x; }
+			case 3 -> { g = x; b = c; }
+			case 4 -> { r = x; b = c; }
+			default -> { r = c; b = x; }
+		}
+		return ((int) ((r + m) * 255f) << 16) | ((int) ((g + m) * 255f) << 8) | (int) ((b + m) * 255f);
 	}
 
 	public boolean isPreventClose() {

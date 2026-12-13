@@ -71,6 +71,14 @@ public class KapyClient {
 				}
 			}
 		}
+		// Touch button (Android/Pojav/Zalith): always registered, not a module,
+		// so it works before the user can open the ClickGUI to enable anything.
+		dev.kapy.gui.TouchButtonHandler touchButton = new dev.kapy.gui.TouchButtonHandler();
+		eventBus.register(touchButton);
+		if (moduleManager.getModule(dev.kapy.module.impl.ClickGUI.class) instanceof dev.kapy.module.impl.ClickGUI clickGui) {
+			clickGui.touchButton.onChanged(() -> dev.kapy.gui.TouchButtonHandler.setEnabled(clickGui.touchButton.isValue()));
+			dev.kapy.gui.TouchButtonHandler.setEnabled(clickGui.touchButton.isValue());
+		}
 		EventBus.post(new dev.kapy.event.ClientTickEvent());
 		eventBus.register(moduleManager);
 		configService.load(moduleManager);

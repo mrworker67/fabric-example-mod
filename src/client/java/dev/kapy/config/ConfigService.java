@@ -21,7 +21,6 @@ import dev.kapy.setting.Setting;
 import dev.kapy.setting.StringListSetting;
 import dev.kapy.setting.StringSetting;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -92,7 +91,9 @@ public class ConfigService {
 		try {
 			Files.createDirectories(file.getParent());
 			Files.writeString(file, gson.toJson(root));
-		} catch (IOException e) {
+		} catch (Exception e) {
+			// IOException plus e.g. SecurityException on restricted Android
+			// storage: a failed config save must never crash the game loop.
 			LOGGER.warn("Failed to save kapy config", e);
 		}
 	}
