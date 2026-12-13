@@ -7,45 +7,45 @@ import dev.kapy.event.Subscribe;
 import dev.kapy.gui.ClickGuiScreen;
 import dev.kapy.module.Module;
 import dev.kapy.module.ModuleCategory;
+import dev.kapy.module.impl.support.StaffScanner;
+import dev.kapy.setting.BooleanSetting;
 import dev.kapy.setting.ButtonSetting;
+import dev.kapy.setting.NumberSetting;
 
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.Component;
 
 /**
  * Anti Vanish Alert - Local hint when a previously visible player remains in
  * tab but disappears for 5 seconds; not proof of staff vanish. (VISUAL)
  *
- * <p>Settings:
- * <ul>
- *   <li><b>Vanish Test</b> (button) - pressing it closes the ClickGUI and
- *       plays the Java Guardian test animation in-game: a guardian swims in,
- *       its eye scans the tab list, then reports whether a vanished player
- *       was detected. The animation is drawn with plain GuiGraphics fills
- *       (no textures/shaders/GL), time-based instead of frame-based, and
- *       scaled from the GUI size, so it works the same on PC and on mobile
- *       launchers (Pojav/Zalith/Android).</li>
- * </ul>
+ * <p>Shares the rank scanner with Staff List while enabled: players whose
+ * nametag/tab rank matches a staff rank (admin, sradmin, jrhelper, srhelper,
+ * mod, owner, ...; builder/media are not staff ranks) are tracked, as are
+ * names in Staff List's Admins setting. A tracked player who was visible
+ * near you and then stays tab-only past the delay is reported once (chat),
+ * and shown by the Vanish Test.
+ *
+ * <p><b>Vanish Test</b> (button) closes the ClickGUI and plays the Java
+ * Guardian scan animation in-game (fill-only rendering, GUI-scaled:
+ * PC and mobile/Pojav/Zalith safe), then reports the verdict.
  */
 public class AntiVanishAlert extends Module {
-	private static final long VANISH_THRESHOLD_MS = 5000;
 	private static final long TEST_DURATION_MS = 4500;
 
+	private final NumberSetting delaySeconds = new NumberSetting("Vanish Delay (s)", 5, 1, 30, 1);
+	private final BooleanSetting staffOnly = new BooleanSetting("Staff Only", true);
+	private final NumberSetting maxDistance = new NumberSetting("Max Distance", 96, 16, 256, 8);
+	private final BooleanSetting notifyChat = new BooleanSetting("Chat Alert", true);
 	private final ButtonSetting vanishTest = new ButtonSetting("Vanish Test", this::startVanishTest);
 
-	// uuid -> first tick time (ms) the player was in tab but not visible
-	private final Map<UUID, Long> missingSince = new HashMap<>();
-	private final Map<UUID, String> missingNames = new HashMap<>();
+	private final Set<UUID> alerted = new HashSet<>();
 	private String lastSuspectedName;
-
 	private long testStartMs = -1;
 
 	public AntiVanishAlert() {
@@ -54,7 +54,7 @@ public class AntiVanishAlert extends Module {
 
 	@Override
 	public void init() {
-		addSetting(vanishTest);
+		addSettings(delaySeconds, staffOnly, maxDistance, notifyChat, vanishTest);
 	}
 
 	/** Button action: close the GUI, make sure this module is on, play the animation. */
@@ -82,34 +82,49 @@ public class AntiVanishAlert extends Module {
 		if (mc == null || mc.level == null || mc.getConnection() == null || mc.player == null) {
 			return;
 		}
-		Set<UUID> visible = new HashSet<>();
-		for (var player : mc.level.players()) {
-			visible.add(player.getUUID());
-		}
 		long now = System.currentTimeMillis();
-		Set<UUID> inTab = new HashSet<>();
-		for (PlayerInfo info : mc.getConnection().getOnlinePlayers()) {
-			UUID id = info.getProfile().id();
-			inTab.add(id);
-			if (id.equals(mc.player.getUUID()) || visible.contains(id)) {
-				missingSince.remove(id);
-				missingNames.remove(id);
-			} else {
-				missingSince.putIfAbsent(id, now);
-				missingNames.put(id, info.getProfile().name());
-			}
-		}
-		// Players who left the tab entirely are no longer suspicious.
-		missingSince.keySet().retainAll(inTab);
-		missingNames.keySet().retainAll(inTab);
+		long thresholdMs = (long) (delaySeconds.getValue() * 1000);
+		Set<String> manualNames = manualStaffNamesLower();
+		Set<UUID> currentlyFlagged = new HashSet<>();
+		String firstSuspect = null;
 
-		lastSuspectedName = null;
-		for (Map.Entry<UUID, Long> entry : missingSince.entrySet()) {
-			if (now - entry.getValue() >= VANISH_THRESHOLD_MS) {
-				lastSuspectedName = missingNames.get(entry.getKey());
-				break;
+		for (StaffScanner.Tracked tracked : StaffScanner.scan(mc)) {
+			boolean staffLike = !staffOnly.isValue()
+					|| tracked.staff
+					|| manualNames.contains(tracked.name.toLowerCase());
+			if (!staffLike) {
+				continue;
+			}
+			if (!tracked.isVanishedCandidate(now, thresholdMs, maxDistance.getValue())) {
+				continue;
+			}
+			currentlyFlagged.add(tracked.id);
+			if (firstSuspect == null) {
+				firstSuspect = tracked.name;
+			}
+			if (alerted.add(tracked.id) && notifyChat.isValue()) {
+				String rank = tracked.rank != null ? " [" + tracked.rank + "]" : "";
+				mc.player.displayClientMessage(Component.literal(
+						"§c[Kapy] §fPossible vanished" + (tracked.staff ? " staff" : " player") + ": §e"
+								+ tracked.name + rank + " §7(gone " + ((now - tracked.absentSinceMs) / 1000) + "s, not proof of vanish)"), false);
 			}
 		}
+		alerted.retainAll(currentlyFlagged);
+		lastSuspectedName = firstSuspect;
+	}
+
+	private Set<String> manualStaffNamesLower() {
+		Set<String> result = new HashSet<>();
+		KapyClient kapy = KapyClient.getInstance();
+		if (kapy != null) {
+			AdminList adminList = kapy.getModuleManager().getModule(AdminList.class);
+			if (adminList != null) {
+				for (String name : adminList.getAdminsSetting().getValue()) {
+					result.add(name.trim().toLowerCase());
+				}
+			}
+		}
+		return result;
 	}
 
 	@Subscribe
@@ -139,7 +154,6 @@ public class AntiVanishAlert extends Module {
 		int unit = Math.max(2, Math.min(6, Math.min(screenW, screenH) / 34));
 		float t = elapsedMs / 1000f;
 
-		// Fade in/out (alpha 0..1), ease the guardian in from the left.
 		float fade = Math.min(1f, Math.min(elapsedMs / 400f, (TEST_DURATION_MS - elapsedMs) / 500f));
 		if (fade <= 0f) {
 			return;
@@ -148,8 +162,8 @@ public class AntiVanishAlert extends Module {
 		float easeEnter = 1f - (1f - enter) * (1f - enter);
 
 		int cx = screenW / 2;
-		int cy = screenH / 2 + (int) (Math.sin(t * 2.2f) * unit * 1.5f); // gentle bob
-		int gx = (int) (cx - 6 * unit - (1f - easeEnter) * screenW * 0.4f); // body left edge
+		int cy = screenH / 2 + (int) (Math.sin(t * 2.2f) * unit * 1.5f);
+		int gx = (int) (cx - 6 * unit - (1f - easeEnter) * screenW * 0.4f);
 		int bodyW = 13 * unit;
 		int bodyH = 8 * unit;
 

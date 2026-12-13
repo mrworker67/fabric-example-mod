@@ -3,7 +3,9 @@ package dev.kapy.gui;
 import dev.kapy.KapyClient;
 import dev.kapy.module.Module;
 import dev.kapy.module.ModuleCategory;
+import dev.kapy.module.impl.AdminList;
 import dev.kapy.module.impl.ClickGUI;
+import dev.kapy.module.impl.support.StaffScanner;
 import dev.kapy.setting.BooleanSetting;
 import dev.kapy.setting.ButtonSetting;
 import dev.kapy.setting.ColorPaletteSetting;
@@ -54,6 +56,7 @@ public class ClickGuiScreen extends Screen {
 	private int moduleScroll;
 	private double lastDragY = -1;
 	private boolean keyNameBroken;
+	private Setting expandedList;
 
 	private ModuleCategory selectedCategory = ModuleCategory.COMBAT;
 	private Module selectedModule;
@@ -176,6 +179,16 @@ public class ClickGuiScreen extends Screen {
 				}
 				renderSetting(graphics, setting, x + 6, ry, rightW - 12, mouseX, mouseY);
 				ry += ROW_H + 2;
+				// Expanded list settings show every entry (e.g. scanned staff names).
+				if (setting == expandedList && setting instanceof StringListSetting listSetting) {
+					for (String entry : listSetting.getValue()) {
+						if (ry > y + panelH - ROW_H) {
+							break;
+						}
+						graphics.drawString(font, Component.literal("- " + entry), x + 12, ry + 4, 0xFFFFAAAA, false);
+						ry += ROW_H;
+					}
+				}
 				if (ry > y + panelH - ROW_H) {
 					break;
 				}
@@ -257,7 +270,7 @@ public class ClickGuiScreen extends Screen {
 			return trimNumber(s.getX()) + ", " + trimNumber(s.getY());
 		}
 		if (setting instanceof StringListSetting s) {
-			return s.getValue().size() + " entries";
+			return s.getValue().size() + " entries" + (setting == expandedList ? " [-]" : " [+]");
 		}
 		return "";
 	}
@@ -353,10 +366,33 @@ public class ClickGuiScreen extends Screen {
 					continue;
 				}
 				if (in(mx, my, x + 6, ry, rightW - 12, ROW_H)) {
-					handleSettingClick(setting, button, mx);
+					if (setting instanceof StringListSetting) {
+						// Expand/collapse to SEE the entries (e.g. scanned staff names).
+						expandedList = expandedList == setting ? null : setting;
+					} else {
+						handleSettingClick(setting, button, mx);
+					}
 					return true;
 				}
 				ry += ROW_H + 2;
+				// Expanded entries: clicking a name removes it from the list.
+				if (setting == expandedList && setting instanceof StringListSetting listSetting) {
+					for (int i = 0; i < listSetting.getValue().size(); i++) {
+						if (in(mx, my, x + 6, ry, rightW - 12, ROW_H)) {
+							String removed = listSetting.getValue().get(i);
+							List<String> updated = new ArrayList<>(listSetting.getValue());
+							updated.remove(i);
+							listSetting.setValue(updated);
+							if (selectedModule instanceof AdminList adminList
+									&& listSetting == adminList.getAdminsSetting()) {
+								StaffScanner.ignoreName(removed);
+							}
+							KapyClient.getInstance().saveConfigSoon();
+							return true;
+						}
+						ry += ROW_H;
+					}
+				}
 			}
 		}
 		return super.mouseClicked(event, doubleClick);
