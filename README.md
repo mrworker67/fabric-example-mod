@@ -17,11 +17,11 @@ for **Fabric 1.21.11 only** (Java 21, Mojang mappings).
 ## Build & run
 
 ```bash
-./gradlew build        # -> build/libs/kapy-5.9.2.jar
+./gradlew build        # -> build/libs/kapy-5.9.3.jar
 ./gradlew runClient    # dev client; press Right Shift for the ClickGUI
 ```
 
-Drop `build/libs/kapy-5.9.2.jar` into a Fabric 1.21.11 `mods/` folder.
+Drop `build/libs/kapy-5.9.3.jar` into a Fabric 1.21.11 `mods/` folder.
 Config is saved to `config/kapy.json`.
 
 ## Android / mobile launchers (Pojav, Zalith 2, ...)
@@ -35,7 +35,7 @@ run desktop Minecraft, not just on PC:
   (select it in Pojav/Zalith settings if your profile defaults to an older
   JRE — 1.21.11 itself needs Java 21). Renderer choice (VirGL / MoltenVK /
   GL4ES) is the launcher's; Kapy adds no GL requirements of its own.
-- **Install:** put `kapy-5.9.2.jar` in the profile's `mods` folder like any
+- **Install:** put `kapy-5.9.3.jar` in the profile's `mods` folder like any
   Fabric mod.
 - **Opening the ClickGUI without a keyboard:** tap the on-screen **Kc**
   button (top-left corner, drawn while no screen is open). It works like
@@ -153,7 +153,10 @@ Implemented (real logic, Mojang mappings 1.21.11):
   `@Subscribe`, all setting types, `ConfigService`, 7 mixins, ClickGUI.
 - **Modules**: `Sprint`, `Fullbright`, `AutoRespawn`, `FastPlace`,
   `NoHitDelay`, `AutoTotem` (basic offhand swap), `HUD`, `Crosshair`,
-  `ClickGUI`/`Kapy+`.
+  `ClickGUI`/`Kapy+`, `AntiVanishAlert` (tab-vs-visible vanish detection +
+  **Vanish Test** button that plays a Java Guardian scan animation; drawn
+  with plain `GuiGraphics` fills and scaled from the GUI size, so it works
+  on mobile/Pojav/Zalith too).
 
 All other modules exist, are registered (92 total), toggle correctly, and
 carry the **exact setting fields recovered from the original classes**

@@ -5,6 +5,7 @@ import dev.kapy.module.Module;
 import dev.kapy.module.ModuleCategory;
 import dev.kapy.module.impl.ClickGUI;
 import dev.kapy.setting.BooleanSetting;
+import dev.kapy.setting.ButtonSetting;
 import dev.kapy.setting.ColorPaletteSetting;
 import dev.kapy.setting.EnumSetting;
 import dev.kapy.setting.ItemSetting;
@@ -225,6 +226,9 @@ public class ClickGuiScreen extends Screen {
 		if (setting == editingText) {
 			return textDraft + "_";
 		}
+		if (setting instanceof ButtonSetting) {
+			return "[Press]";
+		}
 		if (setting instanceof BooleanSetting s) {
 			return s.isValue() ? "true" : "false";
 		}
@@ -361,7 +365,9 @@ public class ClickGuiScreen extends Screen {
 	private void handleSettingClick(Setting setting, int button, double mx) {
 		listeningKeybind = null;
 		editingText = null;
-		if (setting instanceof BooleanSetting s) {
+		if (setting instanceof ButtonSetting s) {
+			s.press();
+		} else if (setting instanceof BooleanSetting s) {
 			s.toggle();
 		} else if (setting instanceof EnumSetting<?> s) {
 			if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
