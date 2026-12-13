@@ -1,6 +1,6 @@
-# Krypton Client (Fabric 1.21.11)
+# Kapy Client (Fabric 1.21.11)
 
-A clean-room, buildable reimplementation of the **Krypton 5.9** Minecraft
+A clean-room, buildable reimplementation of the **Kapy 5.9** Minecraft
 Java client, rebuilt from the protected `Krypton_5.jar` in this repo
 (569 classes, intermediary mappings, anti-tamper loader) as ordinary source
 for **Fabric 1.21.11 only** (Java 21, Mojang mappings).
@@ -9,31 +9,31 @@ for **Fabric 1.21.11 only** (Java 21, Mojang mappings).
 > its classes use intermediary names (`class_310` …), its entrypoint allocates
 > instances reflectively and relabels everything at runtime, its assets are
 > encrypted `.bin` files, and module name/description/category data is not in
-> the bytecode at all — it is injected from `dev/krypton/data/modules.json`.
-> So this project reproduces Krypton's *architecture and catalogue* exactly
-> (same package `dev.krypton`, same 7 categories, same 92 modules, same
+> the bytecode at all — it is injected from `dev/kapy/data/modules.json`.
+> So this project reproduces Kapy's *architecture and catalogue* exactly
+> (same package `dev.kapy`, same 7 categories, same 92 modules, same
 > setting types/fields, same event names) with fresh, readable code.
 
 ## Build & run
 
 ```bash
-./gradlew build        # -> build/libs/krypton-5.9.0.jar
+./gradlew build        # -> build/libs/kapy-5.9.0.jar
 ./gradlew runClient    # dev client; press Right Shift for the ClickGUI
 ```
 
-Drop `build/libs/krypton-5.9.0.jar` into a Fabric 1.21.11 `mods/` folder.
-Config is saved to `config/krypton.json`.
+Drop `build/libs/kapy-5.9.0.jar` into a Fabric 1.21.11 `mods/` folder.
+Config is saved to `config/kapy.json`.
 
 ## How it works
 
 ```
-KryptonEntrypoint (Fabric client entrypoint)
-  └─ new KryptonClient().initialize()
+KapyEntrypoint (Fabric client entrypoint)
+  └─ new KapyClient().initialize()
        ├─ ModuleRegistry.createAll()      92 modules, modules.json order
        ├─ ModuleManager.register(...)     list + by-class/by-name maps
        ├─ module.init()                   declares its settings
        ├─ KeybindSettings -> module keybinds
-       └─ ConfigService.load()            config/krypton.json
+       └─ ConfigService.load()            config/kapy.json
 
 Per tick (Fabric END_CLIENT_TICK + mixins):
   ClientTickEvent / PlayerTickEvent / WorldTickEvent
@@ -64,7 +64,7 @@ in `modules.json`):
 
 A module is:
 
-1. **A class extending `dev.krypton.module.Module`** whose constructor passes
+1. **A class extending `dev.kapy.module.Module`** whose constructor passes
    name, description, category and the original `dataValue` (one opaque long
    per module in `modules.json` — e.g. AutoPot `9`, its hotbar slot; it is
    *not* the keybind).
@@ -106,12 +106,12 @@ public class Sprint extends Module {
 
 ### ClickGUI
 
-`dev.krypton.gui.ClickGuiScreen`, opened by the **Krypton+** module
-(Right Shift polls in `KryptonEntrypoint`, same as the original):
+`dev.kapy.gui.ClickGuiScreen`, opened by the **Kapy+** module
+(Right Shift polls in `KapyEntrypoint`, same as the original):
 category tabs (left) → module list + search (middle) → settings (right).
 Left-click a module to toggle, right-click to select it; click settings to
 edit (booleans toggle, enums cycle, numbers step, keybind captures the next
-key, strings are typed). Closing the screen disables the Krypton+ module.
+key, strings are typed). Closing the screen disables the Kapy+ module.
 
 ### HUD / Crosshair
 
@@ -127,7 +127,7 @@ Implemented (real logic, Mojang mappings 1.21.11):
   `@Subscribe`, all setting types, `ConfigService`, 7 mixins, ClickGUI.
 - **Modules**: `Sprint`, `Fullbright`, `AutoRespawn`, `FastPlace`,
   `NoHitDelay`, `AutoTotem` (basic offhand swap), `HUD`, `Crosshair`,
-  `ClickGUI`/`Krypton+`.
+  `ClickGUI`/`Kapy+`.
 
 All other modules exist, are registered (92 total), toggle correctly, and
 carry the **exact setting fields recovered from the original classes**
@@ -142,7 +142,7 @@ notifications/radar/potions HUD elements.
 
 ## Adding a module
 
-1. Create `dev/krypton/module/impl/MyModule.java` extending `Module`.
+1. Create `dev/kapy/module/impl/MyModule.java` extending `Module`.
 2. Declare settings as fields, register them in `init()`.
 3. Add `@Subscribe` handlers for the events you need.
 4. Add `modules.add(new MyModule());` to `ModuleRegistry.createAll()`.
@@ -151,20 +151,19 @@ notifications/radar/potions HUD elements.
 
 ```bash
 unzip -l Krypton_5.jar | head          # 695 entries, 569 .class files
-javap -classpath /tmp/opencode/krypton -p dev.krypton.module.Module
-python3 -c "import json; print(json.load(open('/tmp/opencode/krypton/dev/krypton/data/modules.json'))[:1])"
+javap -classpath /tmp/opencode/kapy -p dev.kapy.module.Module
+python3 -c "import json; print(json.load(open('/tmp/opencode/kapy/dev/kapy/data/modules.json'))[:1])"
 ```
 
-Key facts recovered that way: `fabric.mod.json` id `krypton_client_55`,
+Key facts recovered that way: `fabric.mod.json` id `kapy_client_55`,
 version `5.9`, Minecraft `1.21.11`, bundled Fabric API; 27 event classes;
 19 setting types; 468 setting labels in `data/setting-labels.json`;
 92 modules in `data/modules.json` (below). The jar's loader
-(`KryptonEntrypoint`) uses a preLaunch bootstrap with reflection/Unsafe
+(`KapyEntrypoint`) uses a preLaunch bootstrap with reflection/Unsafe
 allocation, string relabelling and FNV-hashed module metadata
 (`ModuleMetadata.prepare`) — that protection layer is intentionally **not**
 reproduced; names/descriptions are plain constants here.
 
-## Module catalogue (92 modules, from Krypton_5.jar `data/modules.json`)
 ## Module catalogue (92 modules, from Krypton_5.jar `data/modules.json`)
 
 ### Combat (`COMBAT`, icon `swords`) - 24 modules
@@ -281,9 +280,9 @@ reproduced; names/descriptions are plain constants here.
 | Module | Class | Description |
 |---|---|---|
 | Chat Macro  | `ChatMacro` | Bind chat messages and commands to keys |
-| Discord Presence  | `DiscordPresence` | Displays Krypton as your presence on Discord. |
+| Discord Presence  | `DiscordPresence` | Displays Kapy as your presence on Discord. |
 | FPS Boost  | `FPSBoost` | Applies a reversible low-cost graphics preset to improve frame rate |
-| Krypton+ **(implemented)** | `ClickGUI` | Settings for the client |
+| Kapy+ **(implemented)** | `ClickGUI` | Settings for the client |
 | Proxy  | `Proxy` | Routes your Minecraft connection through a SOCKS proxy server. |
 | Radio  | `Radio` | Plays fire music straight from German radio stations |
 
