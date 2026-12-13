@@ -130,8 +130,15 @@ public class AdminList extends Module {
 			return;
 		}
 		GuiGraphics graphics = event.graphics;
-		int x = (int) position.getX();
-		int y = (int) position.getY();
+		int screenW = mc.getWindow().getGuiScaledWidth();
+		int screenH = mc.getWindow().getGuiScaledHeight();
+		int x = Math.max(0, Math.min((int) position.getX(), Math.max(0, screenW - 40)));
+		int y = Math.max(0, Math.min((int) position.getY(), Math.max(0, screenH - 20)));
+		// Never draw past the bottom of small/mobile screens.
+		int maxRows = Math.max(0, (screenH - y - 18) / 13);
+		if (rows.size() > maxRows) {
+			rows = rows.subList(0, maxRows);
+		}
 		String title = "Staff List (" + rows.size() + ")";
 		int panelW = mc.font.width(title) + 20;
 		for (Row row : rows) {

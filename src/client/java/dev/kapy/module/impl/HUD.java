@@ -70,6 +70,7 @@ public class HUD extends Module {
 	private double lastX;
 	private double lastY;
 	private double lastZ;
+	private boolean posInitialized;
 
 	public HUD() {
 		super("HUD", "Customizable Display for client information", ModuleCategory.RENDER, 0L);
@@ -105,6 +106,13 @@ public class HUD extends Module {
 		double x = event.player.getX();
 		double y = event.player.getY();
 		double z = event.player.getZ();
+		if (!posInitialized) {
+			// First tick: seed the position so BPS does not spike from (0,0,0).
+			lastX = x;
+			lastY = y;
+			lastZ = z;
+			posInitialized = true;
+		}
 		double dx = x - lastX;
 		double dy = y - lastY;
 		double dz = z - lastZ;

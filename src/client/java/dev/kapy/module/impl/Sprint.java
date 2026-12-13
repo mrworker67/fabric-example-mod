@@ -17,6 +17,9 @@ public class Sprint extends Module {
 	@Subscribe
 	public void onPlayerTick(PlayerTickEvent event) {
 		LocalPlayer player = event.player;
+		if (player == null || player.input == null || player.input.keyPresses == null) {
+			return;
+		}
 		Input input = player.input.keyPresses;
 		// Keep sprinting while moving forwards (original: onWorldTick).
 		player.setSprinting(input.forward() && !player.isCrouching());

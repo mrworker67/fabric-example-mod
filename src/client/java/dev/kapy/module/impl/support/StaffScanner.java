@@ -96,8 +96,21 @@ public final class StaffScanner {
 
 	/** Prevents a (name) from being auto-added as scanned staff this session. */
 	public static void ignoreName(String name) {
-		if (name != null) {
-			IGNORED_NAMES.add(name.toLowerCase());
+		if (name == null) {
+			return;
+		}
+		IGNORED_NAMES.add(name.toLowerCase());
+		// Purge immediately: without this, the stale staff flag / remembered
+		// rank would re-add the removed name on the very next scan.
+		List<UUID> purge = new ArrayList<>();
+		for (Tracked tracked : TRACKED.values()) {
+			if (tracked.name != null && tracked.name.equalsIgnoreCase(name)) {
+				purge.add(tracked.id);
+			}
+		}
+		for (UUID id : purge) {
+			TRACKED.remove(id);
+			REMEMBERED_STAFF_RANK.remove(id);
 		}
 	}
 
@@ -224,14 +237,23 @@ public final class StaffScanner {
 			tracked.inTab = true;
 
 			String rank = detectRank(rankTextOf(info));
-			if (rank != null && !isIgnored(tracked.name)) {
+			boolean ignored = isIgnored(tracked.name);
+			String remembered = REMEMBERED_STAFF_RANK.get(id);
+			// Staff flag is recomputed fresh every scan (never sticky), so a
+			// name the user removed/ignored stops counting immediately.
+			if (rank != null && !ignored) {
 				tracked.rank = rank;
 				tracked.staff = true;
 				REMEMBERED_STAFF_RANK.put(id, rank);
-			} else if (REMEMBERED_STAFF_RANK.containsKey(id) && !isIgnored(tracked.name)) {
+			} else if (remembered != null && !ignored) {
 				// Nicked/changed name: UUID memory keeps them staff.
-				tracked.rank = REMEMBERED_STAFF_RANK.get(id);
+				tracked.rank = remembered;
 				tracked.staff = true;
+			} else {
+				tracked.staff = false;
+				if (ignored) {
+					tracked.rank = null;
+				}
 			}
 
 			Double dist = visibleDistances.get(id);

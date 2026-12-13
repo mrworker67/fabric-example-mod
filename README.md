@@ -17,11 +17,11 @@ for **Fabric 1.21.11 only** (Java 21, Mojang mappings).
 ## Build & run
 
 ```bash
-./gradlew build        # -> build/libs/kapy-5.9.5.jar
+./gradlew build        # -> build/libs/kapy-5.9.6.jar
 ./gradlew runClient    # dev client; press Right Shift for the ClickGUI
 ```
 
-Drop `build/libs/kapy-5.9.5.jar` into a Fabric 1.21.11 `mods/` folder.
+Drop `build/libs/kapy-5.9.6.jar` into a Fabric 1.21.11 `mods/` folder.
 Config is saved to `config/kapy.json`.
 
 ## Android / mobile launchers (Pojav, Zalith 2, ...)
@@ -35,7 +35,7 @@ run desktop Minecraft, not just on PC:
   (select it in Pojav/Zalith settings if your profile defaults to an older
   JRE — 1.21.11 itself needs Java 21). Renderer choice (VirGL / MoltenVK /
   GL4ES) is the launcher's; Kapy adds no GL requirements of its own.
-- **Install:** put `kapy-5.9.5.jar` in the profile's `mods` folder like any
+- **Install:** put `kapy-5.9.6.jar` in the profile's `mods` folder like any
   Fabric mod.
 - **Opening the ClickGUI without a keyboard:** tap the on-screen **Kc**
   button (top-left corner, drawn while no screen is open). It works like

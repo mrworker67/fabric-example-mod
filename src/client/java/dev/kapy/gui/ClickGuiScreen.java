@@ -55,6 +55,8 @@ public class ClickGuiScreen extends Screen {
 	private int rightW = 180;
 	private int moduleScroll;
 	private double lastDragY = -1;
+	private Module pendingToggleModule;
+	private double pendingToggleY;
 	private boolean keyNameBroken;
 	private Setting expandedList;
 
@@ -343,7 +345,10 @@ public class ClickGuiScreen extends Screen {
 			if (in(mx, my, x, myRow, midW, ROW_H)) {
 				selectedModule = module;
 				if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-					module.toggle();
+					// Toggle on RELEASE, not press: on touch screens a press
+					// may be the start of a scroll-drag, which must not toggle.
+					pendingToggleModule = module;
+					pendingToggleY = my;
 				} else if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
 					expanded.add(module);
 				}
@@ -464,12 +469,14 @@ public class ClickGuiScreen extends Screen {
 			double dy = event.y() - lastDragY;
 			if (dy <= -ROW_H) {
 				moduleScroll++;
+				pendingToggleModule = null; // scrolling, not a tap: do not toggle on release
 				lastDragY = event.y();
 				clampScroll();
 				return true;
 			}
 			if (dy >= ROW_H) {
 				moduleScroll--;
+				pendingToggleModule = null;
 				lastDragY = event.y();
 				clampScroll();
 				return true;
@@ -480,6 +487,11 @@ public class ClickGuiScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
+		if (pendingToggleModule != null && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT
+				&& Math.abs(event.y() - pendingToggleY) < ROW_H) {
+			pendingToggleModule.toggle();
+		}
+		pendingToggleModule = null;
 		lastDragY = -1;
 		return super.mouseReleased(event);
 	}
@@ -488,6 +500,12 @@ public class ClickGuiScreen extends Screen {
 	public boolean keyPressed(KeyEvent event) {
 		int key = event.key();
 		if (listeningKeybind instanceof KeybindSetting keybind) {
+			if (key == GLFW.GLFW_KEY_ESCAPE) {
+				// ESC cancels capturing instead of binding ESC itself.
+				keybind.setListening(false);
+				listeningKeybind = null;
+				return true;
+			}
 			keybind.setKey(key == GLFW.GLFW_KEY_DELETE ? 0 : key);
 			keybind.setListening(false);
 			listeningKeybind = null;

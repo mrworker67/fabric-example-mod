@@ -44,6 +44,12 @@ public class AutoTotem extends Module {
 		if (cooldown-- > 0) {
 			return;
 		}
+		// Only click when the plain player inventory is the open container.
+		// With a chest/other container open, containerId would not match the
+		// server's active container and swap-clicks could desync/lose items.
+		if (mc.player.containerMenu != mc.player.inventoryMenu) {
+			return;
+		}
 		if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
 			return;
 		}
